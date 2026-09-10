@@ -10,4 +10,5 @@ add_subdirectory(serial-gui)
 add_subdirectory(png-to-header)
 add_subdirectory(font-to-header)
 add_subdirectory(obj-viewer)
+add_subdirectory(project-generator)
 # etc...
