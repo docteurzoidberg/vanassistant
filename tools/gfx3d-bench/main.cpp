@@ -59,6 +59,11 @@ public:
     return true;
   }
 
+  // Off by default so the measured path is the one every real backend uses.
+  // --direct turns it on to price the per-pixel virtual call.
+  bool allowDirect = false;
+  Color *GetPixelBuffer() override { return allowDirect ? fb.data() : nullptr; }
+
   int GetScreenWidth() override { return w; }
   int GetScreenHeight() override { return h; }
 
@@ -262,6 +267,7 @@ struct Options {
   std::string flagsLabel = "flat,depth,lights,cull_cw";
   std::string jsonOut, compareWith, label;
   std::string dumpPath, verifyPath;
+  bool direct = false;
 };
 
 static void Usage() {
@@ -275,6 +281,8 @@ static void Usage() {
          "  --json FILE            write results as JSON\n"
          "  --compare FILE         diff against a JSON produced by --json\n"
          "  --label NAME           name this run in the output\n"
+         "  --direct               let the rasteriser write the pixel buffer\n"
+         "                         directly instead of calling DrawPixel\n"
          "  --dump FILE            record the rendered frames as a\n"
          "                         reference image set\n"
          "  --verify FILE          re-render and diff against such a\n"
@@ -360,6 +368,8 @@ int main(int argc, char **argv) {
       o.jsonOut = next();
     else if (a == "--compare")
       o.compareWith = next();
+    else if (a == "--direct")
+      o.direct = true;
     else if (a == "--dump")
       o.dumpPath = next();
     else if (a == "--verify")
@@ -391,6 +401,7 @@ int main(int argc, char **argv) {
   }
 
   BenchGfx gfx(o.width, o.height);
+  gfx.allowDirect = o.direct;
   DrzGraphics::Set(&gfx); // PipeLine's constructor reads the singleton
   GFX3D::ConfigureDisplay(&gfx);
 

@@ -127,9 +127,14 @@ d'environnement personnel (dotfiles, PATH…).
     déplace légitimement quelques bits de poids faible (delta ≤ 1), un cull
     ou un test de profondeur cassé déplace des milliers de pixels. Sortie
     non nulle si l'image a bougé, pour qu'un script puisse refuser la modif.
+  - **`--direct`** : fait écrire le rasteriseur directement dans le tampon de
+    pixels (via `IDrzGraphics::GetPixelBuffer()`) au lieu d'appeler `DrawPixel`
+    par pixel, pour chiffrer ce que coûte cet appel virtuel. Aucun backend réel
+    ne l'implémente pour l'instant, donc le défaut mesure bien le chemin que
+    l'app emprunte.
   - Options : `--width/--height`, `--frames`, `--warmup`, `--flags`
     (`wire,flat,textured,depth,lights,cull_cw,cull_ccw`), `--label`,
-    `--dump`, `--verify`.
+    `--dump`, `--verify`, `--direct`.
 - **Skill `vanassistant-gfx3d-bench`**
   (`.claude/skills/vanassistant-gfx3d-bench/SKILL.md`) — porte le *protocole*
   de mesure, pas la description de l'outil : baseline avant modification,
