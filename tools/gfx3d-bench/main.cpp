@@ -159,6 +159,98 @@ static Stats Summarise(std::vector<double> v) {
   return s;
 }
 
+// ------------------------------------------------------------------ image ---
+
+// An optimisation that speeds the pipeline up but changes what it draws is a
+// regression, not a win. --dump records what the renderer produced; --verify
+// re-renders and diffs against that recording, so every timing claim can be
+// paired with proof the picture did not move.
+//
+// Every measured frame contributes a hash, which catches any change at all.
+// A handful of whole frames are stored as well, so when the hashes do differ
+// the diff can say by how much -- reordering float operations legitimately
+// moves a few least-significant bits, while a broken cull or depth test moves
+// thousands of pixels.
+
+static const char kImgMagic[8] = {'G', '3', 'D', 'I', 'M', 'G', 1, 0};
+static const int kSamples = 8;
+
+static uint64_t HashFrame(const std::vector<Color> &fb) {
+  uint64_t h = 1469598103934665603ull; // FNV-1a
+  for (const Color &c : fb) {
+    uint32_t v = c.n;
+    for (int i = 0; i < 4; i++) {
+      h ^= (uint8_t)(v >> (i * 8));
+      h *= 1099511628211ull;
+    }
+  }
+  return h;
+}
+
+struct ImageRecord {
+  int w = 0, h = 0, frames = 0;
+  std::vector<uint64_t> hashes;
+  std::vector<int> sampleIdx;
+  std::vector<std::vector<Color>> samples;
+
+  bool Write(const std::string &path) const {
+    std::ofstream f(path, std::ios::binary);
+    if (!f.is_open())
+      return false;
+    int n = (int)sampleIdx.size();
+    f.write(kImgMagic, 8);
+    f.write((const char *)&w, 4);
+    f.write((const char *)&h, 4);
+    f.write((const char *)&frames, 4);
+    f.write((const char *)&n, 4);
+    f.write((const char *)hashes.data(), (std::streamsize)hashes.size() * 8);
+    f.write((const char *)sampleIdx.data(), (std::streamsize)n * 4);
+    for (const auto &s : samples)
+      f.write((const char *)s.data(), (std::streamsize)s.size() * 4);
+    return f.good();
+  }
+
+  bool Read(const std::string &path, std::string &err) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f.is_open()) {
+      err = "cannot open " + path;
+      return false;
+    }
+    char magic[8];
+    f.read(magic, 8);
+    if (memcmp(magic, kImgMagic, 8) != 0) {
+      err = path + " is not a gfx3d-bench recording";
+      return false;
+    }
+    int n = 0;
+    f.read((char *)&w, 4);
+    f.read((char *)&h, 4);
+    f.read((char *)&frames, 4);
+    f.read((char *)&n, 4);
+    if (w <= 0 || h <= 0 || frames <= 0 || n < 0 || n > 1024) {
+      err = path + " is corrupt";
+      return false;
+    }
+    hashes.resize(frames);
+    sampleIdx.resize(n);
+    f.read((char *)hashes.data(), (std::streamsize)frames * 8);
+    f.read((char *)sampleIdx.data(), (std::streamsize)n * 4);
+    samples.assign(n, std::vector<Color>((size_t)w * h));
+    for (auto &s : samples)
+      f.read((char *)s.data(), (std::streamsize)s.size() * 4);
+    if (!f)
+      err = path + " ended early";
+    return (bool)f;
+  }
+};
+
+// Which measured frames get stored whole.
+static bool IsSampleFrame(int i, int frames) {
+  if (frames <= kSamples)
+    return true;
+  return i % (frames / kSamples) == 0 && i / (frames / kSamples) < kSamples;
+}
+
 // ------------------------------------------------------------------- args ---
 
 struct Options {
@@ -169,6 +261,7 @@ struct Options {
                    GFX3D::RENDER_LIGHTS | GFX3D::RENDER_CULL_CW;
   std::string flagsLabel = "flat,depth,lights,cull_cw";
   std::string jsonOut, compareWith, label;
+  std::string dumpPath, verifyPath;
 };
 
 static void Usage() {
@@ -182,6 +275,10 @@ static void Usage() {
          "  --json FILE            write results as JSON\n"
          "  --compare FILE         diff against a JSON produced by --json\n"
          "  --label NAME           name this run in the output\n"
+         "  --dump FILE            record the rendered frames as a\n"
+         "                         reference image set\n"
+         "  --verify FILE          re-render and diff against such a\n"
+         "                         recording; reports changed pixels\n"
          "  --help\n\n"
          "The camera path is a full turn split evenly across --frames, so two\n"
          "runs with the same arguments render byte-identical work and are\n"
@@ -263,6 +360,10 @@ int main(int argc, char **argv) {
       o.jsonOut = next();
     else if (a == "--compare")
       o.compareWith = next();
+    else if (a == "--dump")
+      o.dumpPath = next();
+    else if (a == "--verify")
+      o.verifyPath = next();
     else if (a == "--label")
       o.label = next();
     else if (!a.empty() && a[0] == '-') {
@@ -309,6 +410,14 @@ int main(int argc, char **argv) {
   long trisRasterised = 0;
   long pixelsTotal = 0, pixelsRejectedTotal = 0;
 
+  const bool recording = !o.dumpPath.empty() || !o.verifyPath.empty();
+  ImageRecord rec;
+  rec.w = o.width;
+  rec.h = o.height;
+  rec.frames = o.frames;
+  if (recording)
+    rec.hashes.reserve(o.frames);
+
   const int total = o.warmup + o.frames;
   for (int f = 0; f < total; f++) {
     const bool measured = f >= o.warmup;
@@ -339,6 +448,15 @@ int main(int argc, char **argv) {
       trisRasterised += n;
       pixelsTotal += gfx.pixelsDrawn;
       pixelsRejectedTotal += gfx.pixelsRejected;
+      // Captured outside the timed region so recording does not skew results.
+      if (recording) {
+        const int mf = f - o.warmup;
+        rec.hashes.push_back(HashFrame(gfx.fb));
+        if (IsSampleFrame(mf, o.frames)) {
+          rec.sampleIdx.push_back(mf);
+          rec.samples.push_back(gfx.fb);
+        }
+      }
     }
   }
 
@@ -394,6 +512,79 @@ int main(int argc, char **argv) {
     std::cout << "  wrote " << o.jsonOut << "\n\n";
   }
 
+  if (!o.dumpPath.empty()) {
+    if (!rec.Write(o.dumpPath)) {
+      std::cerr << "cannot write " << o.dumpPath << "\n";
+      return 1;
+    }
+    std::cout << "  wrote " << o.dumpPath << "  (" << rec.hashes.size()
+              << " frame hashes, " << rec.sampleIdx.size()
+              << " full frames)\n\n";
+  }
+
+  int verifyStatus = 0;
+  if (!o.verifyPath.empty()) {
+    ImageRecord ref;
+    std::string err;
+    if (!ref.Read(o.verifyPath, err)) {
+      std::cerr << err << "\n";
+      return 1;
+    }
+    if (ref.w != o.width || ref.h != o.height || ref.frames != o.frames) {
+      std::cerr << "  recording is " << ref.w << "x" << ref.h << " over "
+                << ref.frames << " frames; this run is " << o.width << "x"
+                << o.height << " over " << o.frames
+                << ".\n  Re-run --verify with the same geometry.\n\n";
+      return 1;
+    }
+
+    int framesDiffering = 0;
+    for (int i = 0; i < o.frames; i++)
+      if (ref.hashes[i] != rec.hashes[i])
+        framesDiffering++;
+
+    long pixelsDiffering = 0, pixelsCompared = 0;
+    int maxDelta = 0;
+    for (size_t k = 0; k < ref.samples.size() && k < rec.samples.size(); k++) {
+      const auto &a = ref.samples[k];
+      const auto &b = rec.samples[k];
+      for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+        pixelsCompared++;
+        if (a[i].n == b[i].n)
+          continue;
+        pixelsDiffering++;
+        int d = std::max(std::max(std::abs((int)a[i].r - (int)b[i].r),
+                                  std::abs((int)a[i].g - (int)b[i].g)),
+                         std::abs((int)a[i].b - (int)b[i].b));
+        maxDelta = std::max(maxDelta, d);
+      }
+    }
+
+    std::cout << std::setprecision(4);
+    std::cout << "  verify     against " << o.verifyPath << "\n";
+    if (framesDiffering == 0) {
+      std::cout << "    identical: all " << o.frames
+                << " frames hash the same.\n\n";
+    } else {
+      const double pctFrames = 100.0 * framesDiffering / o.frames;
+      const double pctPixels =
+          pixelsCompared ? 100.0 * pixelsDiffering / pixelsCompared : 0.0;
+      std::cout << "    CHANGED: " << framesDiffering << "/" << o.frames
+                << " frames (" << pctFrames << "%) differ\n"
+                << "    sampled " << ref.samples.size() << " full frames: "
+                << pixelsDiffering << " of " << pixelsCompared << " pixels ("
+                << pctPixels << "%) differ, max channel delta " << maxDelta
+                << "\n";
+      if (maxDelta <= 1)
+        std::cout << "    delta of 1 is float rounding, not a visible "
+                     "change.\n\n";
+      else
+        std::cout << "    a delta above 1 means the picture actually moved. "
+                     "Investigate before\n    keeping the change.\n\n";
+      verifyStatus = 2;
+    }
+  }
+
   if (!o.compareWith.empty()) {
     std::ifstream b(o.compareWith);
     if (!b.is_open()) {
@@ -443,5 +634,7 @@ int main(int argc, char **argv) {
     std::cout << "\n";
   }
 
-  return 0;
+  // Non-zero when --verify found the picture changed, so a build script can
+  // refuse an optimisation that altered the output.
+  return verifyStatus;
 }

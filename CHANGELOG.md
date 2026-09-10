@@ -118,8 +118,18 @@ d'environnement personnel (dotfiles, PATH…).
   - **Plancher de bruit mesuré** : l'écart run-à-run de la médiane est de
     ~8 % à 240 frames et ~3 % à 1000. Les défauts sont donc à 1000 frames
     (~0,4 s) et `--compare` marque `(noise)` tout delta sous 3 %.
+  - **`--dump` / `--verify`** : vérification d'image. Une optimisation qui
+    accélère le pipeline mais change ce qu'il dessine est une régression, pas
+    un gain — et le bench ne mesurait que le temps. `--dump` enregistre un
+    hash FNV-1a de chaque frame mesurée plus 8 frames complètes ; `--verify`
+    rejoue et diffe. Le hash attrape n'importe quel changement, les frames
+    complètes disent de *combien* : réordonner des opérations flottantes
+    déplace légitimement quelques bits de poids faible (delta ≤ 1), un cull
+    ou un test de profondeur cassé déplace des milliers de pixels. Sortie
+    non nulle si l'image a bougé, pour qu'un script puisse refuser la modif.
   - Options : `--width/--height`, `--frames`, `--warmup`, `--flags`
-    (`wire,flat,textured,depth,lights,cull_cw,cull_ccw`), `--label`.
+    (`wire,flat,textured,depth,lights,cull_cw,cull_ccw`), `--label`,
+    `--dump`, `--verify`.
 - **Skill `vanassistant-gfx3d-bench`**
   (`.claude/skills/vanassistant-gfx3d-bench/SKILL.md`) — porte le *protocole*
   de mesure, pas la description de l'outil : baseline avant modification,
