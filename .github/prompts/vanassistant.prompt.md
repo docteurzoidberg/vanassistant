@@ -104,7 +104,8 @@ Sur WASM la sortie est `vanassistant.html`.
 │   ├── png-to-header/                # PNG → header C
 │   ├── font-to-header/               # TTF → header C (Adafruit GFX)
 │   ├── object-to-header/             # OBJ → header C
-│   ├── obj-viewer/                   # Visualiseur OBJ (X11)
+│   ├── obj-viewer/                   # Visualiseur OBJ (X11, contrôle visuel)
+│   ├── gfx3d-bench/                  # Bench headless du pipeline 3D (perfs)
 │   ├── serial-gui/                   # GUI diagnostic série
 │   └── project-generator/            # Générateur de projets DrzEngine
 ├── test_projects/                    # Projets de test isolés (PGE, gfx3d, widgets…)
@@ -164,9 +165,22 @@ Le port série est passé en CLI : `--serial /dev/ttyAMA0 --bauds 115200`.
   `solidmono4/6/8`, `b612mono6`, `sevenseg30`, et d'autres dans `src/vanassistant/fonts/`.
 - Sprites : soit convertis en headers C via `tools/png-to-header`, soit chargés
   depuis `Sprite(w, h, data*)`.
-- 3D : modèles OBJ convertis via `tools/object-to-header` → header C. Rendu par
-  la classe `Model` de DrzEngine (`gfx3d.h` / `DrzGraphics.h`), pipeline
-  triangles avec matrices rotation/translation.
+- 3D : modèles OBJ convertis via `tools/object-to-header` → header C, chargés
+  dans un `drz::Model` (`DrzGraphics.h`) qui porte ses matrices
+  rotation/translation.
+  - **Le rendu passe par `GFX3D::PipeLine` de drzengine** (`gfx3d.h`) : depth
+    buffer par pixel, clipping near-plane, rastériseur scanline.
+    `SceneWidget` (`pages/common/widgets/SceneWidget.h`) n'est plus qu'un
+    adaptateur — il résout les triangles une fois dans `AddModel()` puis
+    délègue. Ses deux consommateurs sont `WidgetJ7Scene3d` (menu) et
+    `WidgetScoutScene3d` (assistant).
+  - Jusqu'au 2026-09-10 `SceneWidget` rastérisait lui-même en painter's
+    algorithm sans depth buffer, ce qui rendait ~3 % des pixels du J7 faux et
+    scintillants. Ne pas réintroduire ce chemin.
+  - Contrôle **visuel** d'un modèle : `tools/objviewer.linux_x11 <fichier.obj>`.
+    Mesure de **performance** : `tools/gfx3dbench` — voir la skill
+    `vanassistant-gfx3d-bench`, qui porte le protocole de comparaison et le
+    plancher de bruit de 3 % à respecter.
 
 ## 8. Inputs
 

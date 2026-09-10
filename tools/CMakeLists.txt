@@ -11,4 +11,5 @@ add_subdirectory(png-to-header)
 add_subdirectory(font-to-header)
 add_subdirectory(obj-viewer)
 add_subdirectory(project-generator)
+add_subdirectory(gfx3d-bench)
 # etc...

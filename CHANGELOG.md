@@ -69,6 +69,81 @@ d'environnement personnel (dotfiles, PATH…).
   `CreateTranslationMatrix` (translation en colonne 3) et `MultiplyVector`
   (qui la lit en ligne 3).
 
+### Modifié
+- **Documentation agent mise à jour** pour le nouveau pipeline et le banc de
+  mesure :
+  - `.github/prompts/vanassistant.prompt.md` §7 — la section 3D décrivait un
+    rendu par « la classe `Model` de DrzEngine », ce qui n'est plus exact :
+    elle documente maintenant le passage par `GFX3D::PipeLine`, le rôle
+    d'adaptateur de `SceneWidget`, ses deux consommateurs, et la répartition
+    `obj-viewer` (visuel) / `gfx3dbench` (perf). §4 — `gfx3d-bench` ajouté à
+    l'arborescence.
+  - `drzengine/CLAUDE.md` — nouvelle section *Performance* (outil, protocole,
+    plancher de bruit, profil de référence). Corrections au passage : `gfx3d`
+    n'est plus décrit comme « untracked in git », la section *The two 3D
+    stacks* dit désormais que vanassistant a basculé sur `GFX3D`, et deux
+    pièges sont documentés — l'incohérence de convention de `Matrix4x4`
+    (`CreateTranslationMatrix` écrit en colonne 3, `MultiplyVector` lit en
+    ligne 3) et l'absence d'initialiseurs de membres dans les structs valeur,
+    à l'origine de quatre bugs de cette session.
+
+### Validé
+- Rendu 3D confirmé correct par l'utilisateur sur **LINUX_X11** après le
+  portage sur `GFX3D::PipeLine` : page menu (J7, `WidgetJ7Scene3d`) et page
+  assistant (Scout, `WidgetScoutScene3d`), les deux consommateurs de
+  `SceneWidget`.
+- Non revalidé à ce stade : `LINUX_FB`, `PI_X11`, `PI_FB`, `BUILDROOT`,
+  `WASM`, `WIN`. Les binaires présents dans les `build.check.*/` datent d'avant
+  ces modifications — relancer `vanassistant-build-all` avant de s'y fier.
+
+### Ajouté
+- **`tools/gfx3d-bench`** — banc de mesure headless du pipeline 3D de
+  drzengine, utilisable sans intervention pour chiffrer une optimisation.
+  `obj-viewer` ne pouvait pas servir à ça : appli X11 interactive qui ne se
+  termine jamais, ne chronomètre rien, et fait avancer sa rotation depuis
+  l'horloge murale — deux runs ne rendent donc jamais les mêmes frames.
+  - Pilote le **vrai** `GFX3D::PipeLine` contre un `IDrzGraphics` headless
+    qui écrit dans un tableau de pixels. Pas de display, pas de présentation
+    X11 : la mesure ne couvre que le moteur. `DrawPixel` est implémenté pour
+    de vrai (test de bornes + écriture) et non stubbé, sinon le coût de
+    l'appel virtuel par pixel — précisément ce qu'une optimisation viserait —
+    disparaîtrait de la mesure.
+  - **Charge déterministe** : un tour complet réparti sur `--frames`, donc
+    deux runs de mêmes arguments soumettent exactement la même géométrie
+    (vérifié : 522.4 triangles et 9555.9 pixels identiques d'un run à l'autre).
+  - Sortie : moyenne/médiane/min/max/p95/écart-type du temps de frame, FPS,
+    triangles/s, pixels/frame, et séparation `clear` / `render`.
+  - `--json` écrit le résultat, `--compare` le rejoue contre une baseline et
+    affiche les deltas en pourcentage.
+  - **Plancher de bruit mesuré** : l'écart run-à-run de la médiane est de
+    ~8 % à 240 frames et ~3 % à 1000. Les défauts sont donc à 1000 frames
+    (~0,4 s) et `--compare` marque `(noise)` tout delta sous 3 %.
+  - Options : `--width/--height`, `--frames`, `--warmup`, `--flags`
+    (`wire,flat,textured,depth,lights,cull_cw,cull_ccw`), `--label`.
+- **Skill `vanassistant-gfx3d-bench`**
+  (`.claude/skills/vanassistant-gfx3d-bench/SKILL.md`) — porte le *protocole*
+  de mesure, pas la description de l'outil : baseline avant modification,
+  rebuild, `--compare`, et surtout la règle du plancher de bruit (un gain
+  annoncé sous 3 % n'est pas un gain). Sans ça un agent lance le bench une
+  fois avant et une fois après et conclut à une victoire sur du bruit.
+  Rappelle aussi la répartition des rôles : `obj-viewer` pour le contrôle
+  visuel, `gfx3d-bench` pour le chiffre, jamais l'inverse.
+
+### Validé
+- **Profil de performance du pipeline au 2026-09-10**, J7 (1456 triangles
+  soumis, ~522 rastérisés/frame après culling), x86_64, `-O2` :
+  - 320x240 : médiane 0,36 ms, ~2600 FPS, 9578 px/frame.
+  - Balayage de résolution (160x120 → 800x600) : le coût se décompose en
+    **~0,22 ms de géométrie fixe** (transformation, culling, clipping des
+    1456 triangles) et **~0,019 µs/pixel** de remplissage. À 320x240, la cible
+    réelle de l'app, le pipeline est donc à peu près **55 % géométrie /
+    45 % fill** — une optimisation du rastériseur seul ne peut pas gagner plus
+    de la moitié du temps de frame.
+  - Coût des flags : l'éclairage est gratuit (0,293 vs 0,297 ms, dans le
+    bruit). Retirer `cull_cw` fait passer la frame de 0,293 à 0,703 ms pour
+    seulement +37 % de pixels — le surcoût vient des ~934 triangles
+    supplémentaires traversant transformation et clipping, pas du remplissage.
+
 ### Ajouté
 - **Skill `vanassistant-wasm-serve`** (`.claude/skills/vanassistant-wasm-serve/SKILL.md`)
   et wrapper `.claude/scripts/va_wasm_serve.sh` — sert le build WASM pour test
