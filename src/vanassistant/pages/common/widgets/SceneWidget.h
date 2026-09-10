@@ -5,177 +5,110 @@
 
 #include <Widget.h>
 
+#include <cstdint>
 #include <vector>
 
 using namespace drz;
 
 enum RenderMode { RENDER_WIREFRAME, RENDER_SOLID };
 
+// Renders drz::Model instances through the engine's GFX3D::PipeLine.
+//
+// This used to be a self-contained renderer: it transformed every triangle by
+// hand, culled, lit and projected them, sorted them back to front by centroid
+// and filled them flat with gfx->FillTriangle(). That is a painter's algorithm
+// with no depth buffer, so triangles that interpenetrate have no correct
+// ordering at all -- measured against a per-pixel depth test on the J7 body,
+// ~3% of the covered pixels came out wrong, varying with the view angle, which
+// is what made the model shimmer as it rotated.
+//
+// GFX3D::PipeLine does the same job with a per-pixel depth buffer, near-plane
+// clipping and a scanline rasteriser, so those artefacts disappear. The public
+// interface is unchanged for the widgets that derive from this class.
 class SceneWidget : public Widget {
 public:
-  vec3d vCamera;
-  Matrix4x4 matProj;
+  // GFX3D::vec3d carries its own member initialisers, unlike drz::vec3d.
+  // Camera sits back along -z and looks towards +z, so models stay at the
+  // origin instead of being pushed into the screen by hand.
+  GFX3D::vec3d vCamera = {0.0f, 0.0f, -3.0f, 1.0f};
+  GFX3D::vec3d vLookDir = {0.0f, 0.0f, 1.0f, 1.0f};
+  GFX3D::vec3d vUp = {0.0f, 1.0f, 0.0f, 1.0f};
+
+  // Headlight: in view space a front-facing normal points back at the camera,
+  // so this reproduces the shading the hand-rolled renderer produced.
+  GFX3D::vec3d vLight = {0.0f, 0.0f, -1.0f, 1.0f};
 
   float fFov = 90.0f;
-  float fFovRad = 1.0f / tanf(fFov * 0.5f / 180.0f * M_PI);
   float fNear = 0.1f;
   float fFar = 1000.0f;
-  float fAspectRatio = 1.0f;
 
   RenderMode renderMode = RENDER_SOLID;
 
   SceneWidget(int x, int y, int width, int height)
       : Widget(x, y, width, height), gfx(DrzGraphics::Get()) {
-    fAspectRatio = (float)height / (float)width;
-
-    // Setup projection matrix
-    matProj = Matrix4x4::Identity();
-    matProj.m[0][0] = fAspectRatio * fFovRad;
-    matProj.m[1][1] = fFovRad;
-    matProj.m[2][2] = fFar / (fFar - fNear);
-    matProj.m[3][2] = (-fFar * fNear) / (fFar - fNear);
-    matProj.m[2][3] = 1.0f;
-    matProj.m[3][3] = 0.0f;
+    // Allocates the shared depth buffer. Safe to call from every scene widget:
+    // it reuses the existing buffer when the screen size has not changed.
+    GFX3D::ConfigureDisplay(gfx);
   }
 
   void AddModel(drz::Model *model) {
-    iSceneTriangleCount += model->tris.size();
-    models.push_back(model);
+    // drz::Model stores triangleref (pointers into its vertex list). Resolve
+    // them once here rather than on every frame: only the model matrices change
+    // between frames, and the pipeline applies those itself.
+    SceneModel entry;
+    entry.model = model;
+    entry.tris.reserve(model->tris.size());
+    for (const auto &ref : model->tris) {
+      GFX3D::triangle tri;
+      for (int i = 0; i < 3; i++) {
+        tri.p[i] = {ref.p[i]->x, ref.p[i]->y, ref.p[i]->z, 1.0f};
+        tri.t[i] = {0.0f, 0.0f, 0.0f};
+        tri.col[i] = drz::WHITE;
+      }
+      entry.tris.push_back(tri);
+    }
+    iSceneTriangleCount += (int)entry.tris.size();
+    models.push_back(std::move(entry));
   }
 
   void Update(float fElapsedTime) override {
-    vecTrianglesToRaster.clear();
-
-    for (auto model : models) {
-      // Apply model rotations
-      model->Update(fElapsedTime);
-
-      for (auto tri : model->tris) {
-
-        // std::swap(tri.p[0], tri.p[2]);
-        // std::swap(tri.t[0], tri.t[2]);
-
-        triangle triProjected, triTranslated, triRotated;
-
-        // Apply rotationMatrix instead of individual rotations
-        auto rotationMatrix = model->rotationMatrix;
-
-        Matrix4x4::MultiplyVector(rotationMatrix, *tri.p[0], triRotated.p[0]);
-        Matrix4x4::MultiplyVector(rotationMatrix, *tri.p[1], triRotated.p[1]);
-        Matrix4x4::MultiplyVector(rotationMatrix, *tri.p[2], triRotated.p[2]);
-
-        // Apply translationMatrix instead of individual translations
-        auto translationMatrix = model->translationMatrix;
-        triTranslated = triRotated;
-
-        triTranslated.p[0].x += translationMatrix.m[0][3];
-        triTranslated.p[0].y += translationMatrix.m[1][3];
-        triTranslated.p[0].z += translationMatrix.m[2][3];
-
-        triTranslated.p[1].x += translationMatrix.m[0][3];
-        triTranslated.p[1].y += translationMatrix.m[1][3];
-        triTranslated.p[1].z += translationMatrix.m[2][3];
-
-        triTranslated.p[2].x += translationMatrix.m[0][3];
-        triTranslated.p[2].y += translationMatrix.m[1][3];
-        triTranslated.p[2].z += translationMatrix.m[2][3];
-
-        // Offset into the screen
-        triTranslated.p[0].z = triTranslated.p[0].z + 3.0f;
-        triTranslated.p[1].z = triTranslated.p[1].z + 3.0f;
-        triTranslated.p[2].z = triTranslated.p[2].z + 3.0f;
-
-        // Use Cross-Product to get surface normal
-        vec3d normal, line1, line2;
-        line1.x = triTranslated.p[1].x - triTranslated.p[0].x;
-        line1.y = triTranslated.p[1].y - triTranslated.p[0].y;
-        line1.z = triTranslated.p[1].z - triTranslated.p[0].z;
-
-        line2.x = triTranslated.p[2].x - triTranslated.p[0].x;
-        line2.y = triTranslated.p[2].y - triTranslated.p[0].y;
-        line2.z = triTranslated.p[2].z - triTranslated.p[0].z;
-
-        normal.x = line1.y * line2.z - line1.z * line2.y;
-        normal.y = line1.z * line2.x - line1.x * line2.z;
-        normal.z = line1.x * line2.y - line1.y * line2.x;
-
-        // Normalize the normal
-        float l = sqrtf(normal.x * normal.x + normal.y * normal.y +
-                        normal.z * normal.z);
-        normal.x /= l;
-        normal.y /= l;
-        normal.z /= l;
-
-        if (normal.x * (triTranslated.p[0].x - vCamera.x) +
-                normal.y * (triTranslated.p[0].y - vCamera.y) +
-                normal.z * (triTranslated.p[0].z - vCamera.z) <
-            0.0f) {
-          // Illumination
-          vec3d light_direction = {0.0f, 0.0f, -1.0f};
-          float l = sqrtf(light_direction.x * light_direction.x +
-                          light_direction.y * light_direction.y +
-                          light_direction.z * light_direction.z);
-          light_direction.x /= l;
-          light_direction.y /= l;
-          light_direction.z /= l;
-
-          // How similar is normal to light direction
-          float dp = normal.x * light_direction.x +
-                     normal.y * light_direction.y +
-                     normal.z * light_direction.z;
-
-          // Choose colors as required
-          triTranslated.color = Color(dp * 255, dp * 255, dp * 255);
-
-          // Project triangles from 3D --> 2D
-
-          // TODO: Fix this
-          Matrix4x4::MultiplyVector(matProj, triTranslated.p[0],
-                                    triProjected.p[0]);
-          Matrix4x4::MultiplyVector(matProj, triTranslated.p[1],
-                                    triProjected.p[1]);
-          Matrix4x4::MultiplyVector(matProj, triTranslated.p[2],
-                                    triProjected.p[2]);
-          triProjected.color = triTranslated.color;
-
-          // Scale into view
-          triProjected.p[0].x += 1.0f;
-          triProjected.p[0].y += 1.0f;
-          triProjected.p[1].x += 1.0f;
-          triProjected.p[1].y += 1.0f;
-          triProjected.p[2].x += 1.0f;
-          triProjected.p[2].y += 1.0f;
-          triProjected.p[0].x *= 0.5f * (float)width;
-          triProjected.p[0].y *= 0.5f * (float)height;
-          triProjected.p[1].x *= 0.5f * (float)width;
-          triProjected.p[1].y *= 0.5f * (float)height;
-          triProjected.p[2].x *= 0.5f * (float)width;
-          triProjected.p[2].y *= 0.5f * (float)height;
-
-          // Store triangle for sorting
-          vecTrianglesToRaster.push_back(triProjected);
-        }
-      }
-    }
-
-    // Sort triangles from back to front
-    sort(vecTrianglesToRaster.begin(), vecTrianglesToRaster.end(),
-         [](triangle &t1, triangle &t2) {
-           float z1 = (t1.p[0].z + t1.p[1].z + t1.p[2].z) / 3.0f;
-           float z2 = (t2.p[0].z + t2.p[1].z + t2.p[2].z) / 3.0f;
-           return z1 > z2;
-         });
+    // Models only refresh their own matrices; the geometry work belongs to
+    // Render() now that the pipeline owns the transform stage.
+    for (auto &entry : models)
+      entry.model->Update(fElapsedTime);
   }
 
   void Render() override {
-    // Loop through all transformed, viewed, projected, and sorted triangles
-    for (auto &t : vecTrianglesToRaster) {
-      // Clip triangles to the render area
-      ClipAndDrawTriangle(t);
+    // Set per frame rather than in the constructor so SetPosition/SetSize keep
+    // working: the viewport is expressed in absolute screen coordinates.
+    renderer.SetProjection(fFov, (float)height / (float)width, fNear, fFar,
+                           (float)screenX, (float)screenY, (float)width,
+                           (float)height);
+
+    GFX3D::vec3d vTarget = GFX3D::Math::Vec_Add(vCamera, vLookDir);
+    renderer.SetCamera(vCamera, vTarget, vUp);
+    renderer.SetLightSource(0, GFX3D::LIGHTS::LIGHT_DIRECTIONAL, drz::WHITE,
+                            {0.0f, 0.0f, 0.0f}, vLight);
+
+    GFX3D::ClearDepth();
+
+    const uint32_t flags =
+        (renderMode == RENDER_WIREFRAME)
+            ? (GFX3D::RENDER_WIRE | GFX3D::RENDER_CULL_CW)
+            : (GFX3D::RENDER_FLAT | GFX3D::RENDER_DEPTH |
+               GFX3D::RENDER_LIGHTS | GFX3D::RENDER_CULL_CW);
+
+    for (auto &entry : models) {
+      GFX3D::mat4x4 matWorld = _worldMatrix(entry.model);
+      renderer.SetTransform(matWorld);
+      renderer.Render(entry.tris, flags);
     }
   }
 
-  void Clear() { models.clear(); }
+  void Clear() {
+    models.clear();
+    iSceneTriangleCount = 0;
+  }
 
   // Toggle debug mode
   void ToggleDebugTriangles() { bDebugTriangles = !bDebugTriangles; }
@@ -201,143 +134,32 @@ public:
   }
 
 private:
+  struct SceneModel {
+    drz::Model *model;
+    std::vector<GFX3D::triangle> tris;
+  };
+
   IDrzGraphics *gfx;
-  std::vector<Model *> models;
-  std::vector<triangle> vecTrianglesToRaster;
+  GFX3D::PipeLine renderer;
+  std::vector<SceneModel> models;
   int iSceneTriangleCount = 0;
   bool bDebugTriangles = false;
   int iDbgTriangleIndex = 0;
 
-  void ClipAndDrawTriangle(const triangle &t) {
-    if (renderMode == RENDER_WIREFRAME) {
-      ClipAndDrawLine(t.p[0].x, t.p[0].y, t.p[1].x, t.p[1].y, WHITE);
-      ClipAndDrawLine(t.p[1].x, t.p[1].y, t.p[2].x, t.p[2].y, WHITE);
-      ClipAndDrawLine(t.p[2].x, t.p[2].y, t.p[0].x, t.p[0].y, WHITE);
-    } else {
-      ClipAndFillTriangle(t.p[0].x, t.p[0].y, t.p[1].x, t.p[1].y, t.p[2].x,
-                          t.p[2].y, t.color);
-    }
-  }
-
-  void ClipAndDrawLine(int x1, int y1, int x2, int y2, Color col) {
-    // Clip and draw line within the render area
-    if (ClipLine(x1, y1, x2, y2)) {
-      gfx->DrawLine(x1 + screenX, y1 + screenY, x2 + screenX, y2 + screenY,
-                    col);
-    }
-  }
-
-  bool ClipLine(int &x1, int &y1, int &x2, int &y2) {
-    // Liang-Barsky line clipping algorithm
-    float t0 = 0.0f, t1 = 1.0f;
-    int dx = x2 - x1, dy = y2 - y1;
-    float p[4], q[4];
-    p[0] = -dx;
-    q[0] = x1 - screenX;
-    p[1] = dx;
-    q[1] = screenX + width - x1;
-    p[2] = -dy;
-    q[2] = y1 - screenY;
-    p[3] = dy;
-    q[3] = screenY + height - y1;
-
-    for (int i = 0; i < 4; i++) {
-      if (p[i] == 0 && q[i] < 0)
-        return false;
-      float r = q[i] / p[i];
-      if (p[i] < 0) {
-        if (r > t1)
-          return false;
-        if (r > t0)
-          t0 = r;
-      } else if (p[i] > 0) {
-        if (r < t0)
-          return false;
-        if (r < t1)
-          t1 = r;
-      }
-    }
-    if (t0 > 0) {
-      x1 += t0 * dx;
-      y1 += t0 * dy;
-    }
-    if (t1 < 1) {
-      x2 += t1 * dx;
-      y2 += t1 * dy;
-    }
-    return true;
-  }
-
-  void ClipAndFillTriangle(int x1, int y1, int x2, int y2, int x3, int y3,
-                           Color col) {
-    // Implement Sutherland-Hodgman polygon clipping algorithm
-    std::vector<vec3d> vertices = {{float(x1), float(y1), 0},
-                                   {float(x2), float(y2), 0},
-                                   {float(x3), float(y3), 0}};
-    std::vector<vec3d> clippedVertices;
-
-    ClipPolygonToEdge(vertices, clippedVertices, 1, 0); // Left
-    vertices = clippedVertices;
-    clippedVertices.clear();
-    ClipPolygonToEdge(vertices, clippedVertices, -1, width); // Right
-    vertices = clippedVertices;
-    clippedVertices.clear();
-    ClipPolygonToEdge(vertices, clippedVertices, 1, 0); // Top
-    vertices = clippedVertices;
-    clippedVertices.clear();
-    ClipPolygonToEdge(vertices, clippedVertices, -1, height); // Bottom
-
-    if (clippedVertices.size() < 3)
-      return;
-
-    for (size_t i = 1; i < clippedVertices.size() - 1; i++) {
-      gfx->FillTriangle(
-          clippedVertices[0].x + screenX, clippedVertices[0].y + screenY,
-          clippedVertices[i].x + screenX, clippedVertices[i].y + screenY,
-          clippedVertices[i + 1].x + screenX,
-          clippedVertices[i + 1].y + screenY, col);
-    }
-  }
-
-  void ClipPolygonToEdge(const std::vector<vec3d> &vertices,
-                         std::vector<vec3d> &clippedVertices, int edge,
-                         float boundary) {
-    vec3d prevVertex = vertices.back();
-    for (const auto &vertex : vertices) {
-      if (Inside(vertex, edge, boundary)) {
-        if (!Inside(prevVertex, edge, boundary)) {
-          clippedVertices.push_back(
-              Intersect(prevVertex, vertex, edge, boundary));
-        }
-        clippedVertices.push_back(vertex);
-      } else if (Inside(prevVertex, edge, boundary)) {
-        clippedVertices.push_back(
-            Intersect(prevVertex, vertex, edge, boundary));
-      }
-      prevVertex = vertex;
-    }
-  }
-
-  bool Inside(const vec3d &vertex, int edge, float boundary) {
-    if (edge == 1)
-      return vertex.x >= boundary;
-    if (edge == -1)
-      return vertex.x <= boundary;
-    if (edge == 2)
-      return vertex.y >= boundary;
-    if (edge == -2)
-      return vertex.y <= boundary;
-    return false;
-  }
-
-  vec3d Intersect(const vec3d &v1, const vec3d &v2, int edge, float boundary) {
-    float t;
-    if (edge == 1 || edge == -1) {
-      t = (boundary - v1.x) / (v2.x - v1.x);
-      return {boundary, v1.y + t * (v2.y - v1.y), 0};
-    } else {
-      t = (boundary - v1.y) / (v2.y - v1.y);
-      return {v1.x + t * (v2.x - v1.x), boundary, 0};
-    }
+  // drz::Matrix4x4 and GFX3D::mat4x4 agree on the rotation block: both index
+  // [row][col] for a row-vector product, and CreateRotationMatrixY matches
+  // Mat_MakeRotationY term for term. They disagree on translation --
+  // CreateTranslationMatrix writes column 3, GFX3D reads row 3 -- so it has to
+  // be moved across. That mismatch is why the old code applied the offset by
+  // hand instead of going through MultiplyVector.
+  static GFX3D::mat4x4 _worldMatrix(drz::Model *model) {
+    GFX3D::mat4x4 matWorld = GFX3D::Math::Mat_MakeIdentity();
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++)
+        matWorld.m[r][c] = model->rotationMatrix.m[r][c];
+    matWorld.m[3][0] = model->translationMatrix.m[0][3];
+    matWorld.m[3][1] = model->translationMatrix.m[1][3];
+    matWorld.m[3][2] = model->translationMatrix.m[2][3];
+    return matWorld;
   }
 };

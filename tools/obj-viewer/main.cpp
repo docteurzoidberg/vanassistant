@@ -28,8 +28,6 @@ bool LoadOBJFile(GFX3D::mesh &model, std::string sFilename, bool bHasTexture) {
     std::stringstream s;
     s << line;
 
-    std::cout << line << std::endl;
-
     char junk;
 
     if (line[0] == 'v') {
@@ -182,11 +180,18 @@ public:
 
     drz::GFX3D::ClearDepth();
     renderer.SetTransform(matWorld);
+    // SetLightSource(slot, type, col, pos, dir, param): the sun has to go in
+    // `dir`, not `pos` -- the directional path reads lights[i].dir only. Passed
+    // as `pos` it was ignored and dir kept its {0,0,1} default, which points
+    // away from the camera and clamped every front face to black.
     renderer.SetLightSource(1, drz::GFX3D::LIGHTS::LIGHT_DIRECTIONAL,
-                            drz::WHITE, vSun);
+                            drz::WHITE, {0, 0, 0}, vSun);
+    // RENDER_CULL_CW matches the engine default and the winding the models are
+    // exported with. Drop it to inspect the inside of the mesh instead.
     renderer.Render(model.tris, drz::GFX3D::RENDERFLAGS::RENDER_FLAT |
                                     drz::GFX3D::RENDERFLAGS::RENDER_DEPTH |
-                                    drz::GFX3D::RENDERFLAGS::RENDER_LIGHTS);
+                                    drz::GFX3D::RENDERFLAGS::RENDER_LIGHTS |
+                                    drz::GFX3D::RENDERFLAGS::RENDER_CULL_CW);
   }
 
   bool Command(const std::string &command) {

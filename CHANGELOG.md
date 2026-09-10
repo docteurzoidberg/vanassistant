@@ -22,6 +22,53 @@ d'environnement personnel (dotfiles, PATH…).
 
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
+### Corrigé
+- **`tools/obj-viewer`** — l'outil est réparé pour servir de banc de test du
+  pipeline 3D de drzengine, isolé de vanassistant :
+  - La direction du soleil était passée en argument `pos` de
+    `SetLightSource(slot, type, col, pos, dir, param)` au lieu de `dir`. Le
+    chemin directionnel ne lit que `lights[i].dir`, qui gardait donc sa valeur
+    par défaut `{0,0,1}` — orientée à l'opposé de la caméra, ce qui clampait à
+    noir toutes les faces avant.
+  - `RENDER_CULL_CW` ajouté à l'appel `Render()`, qui redéfinissait les flags
+    sans reprendre le culling présent dans le défaut de la signature. Le viewer
+    dessinait donc aussi l'intérieur du maillage.
+  - Suppression du `std::cout << line` qui recrachait tout le fichier OBJ ligne
+    par ligne au chargement.
+- **Rendu 3D du J7 dans le menu** — `SceneWidget`
+  (`src/vanassistant/pages/common/widgets/SceneWidget.h`) est réécrit pour
+  déléguer à `GFX3D::PipeLine` de drzengine au lieu de rastériser lui-même.
+  L'interface publique est inchangée : `WidgetJ7Scene3d` et
+  `WidgetScoutScene3d` n'ont pas bougé.
+
+  L'ancien rendu était un painter's algorithm **sans depth buffer** : tri des
+  triangles par profondeur du centroïde puis `gfx->FillTriangle()` en aplat.
+  Deux triangles qui s'interpénètrent n'ont aucun ordre correct, quel que soit
+  le critère de tri. Mesuré en rastérisant le J7 des deux façons et en comptant
+  les pixels divergents : **3,1 % du modèle mal rendu** (de 0,7 % à 4,0 % selon
+  l'angle de vue, d'où le scintillement pendant la rotation). Le pipeline
+  moteur fait le même travail avec test de profondeur par pixel, clipping
+  near-plane et rastériseur scanline.
+
+  L'export OBJ a été vérifié et mis hors de cause à deux niveaux : le fichier
+  (`models/J7_body.obj`) a un winding uniforme — 0 arête incohérente sur 2302,
+  volume signé positif donc normales sortantes — et sa conversion hardcodée
+  (`pages/menu/models/J7Model.h`) correspond exactement au fichier : 857
+  sommets identiques aux arrondis près, 1456 faces identiques en ordre et en
+  winding, indices tous dans les bornes.
+
+  Trois bugs corrigés au passage dans l'ancien rendu avant son remplacement
+  (`dp` d'éclairage non clampé repassant en positif par wrap `uint8_t` et
+  éclairant des faces qui devaient être noires, `vCamera` jamais initialisée
+  donc test de backface sur mémoire indéterminée, tri sur le `z` post-division
+  perspective au lieu du `z` view-space) sont sans objet désormais : le code
+  concerné n'existe plus.
+
+  Le rendu ne passe plus par `Matrix4x4::MultiplyVector` côté widget, ce qui
+  contourne au passage l'incohérence de convention entre
+  `CreateTranslationMatrix` (translation en colonne 3) et `MultiplyVector`
+  (qui la lit en ligne 3).
+
 ### Ajouté
 - **Skill `vanassistant-wasm-serve`** (`.claude/skills/vanassistant-wasm-serve/SKILL.md`)
   et wrapper `.claude/scripts/va_wasm_serve.sh` — sert le build WASM pour test
