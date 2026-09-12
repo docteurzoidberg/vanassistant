@@ -55,15 +55,21 @@ public:
   }
 
   void Render() {
-    int pixelX;
-    int pixelY;
-    unsigned int pixelRadius;
+    // Only about one star in twelve projects onto the screen; the rest used
+    // to go through FillRect anyway, to be clipped there to nothing. Reject
+    // them here. The magnitude test comes first: a star at z ~ 0 projects
+    // beyond what an int holds, and it is off screen either way.
     for(auto &star : stars){
-      pixelX = (star.x - centerX) * (focalLength / star.z);
+      float k = focalLength / star.z;
+      float fx = (star.x - centerX) * k;
+      float fy = (star.y - centerY) * k;
+      if(fx >= 1.0e6f || fy >= 1.0e6f || fx <= -1.0e6f || fy <= -1.0e6f) continue;
+      int pixelX = fx;
       pixelX += centerX;
-      pixelY = (star.y - centerY) * (focalLength / star.z);
+      int pixelY = fy;
       pixelY += centerY;
-      pixelRadius = 1 * (focalLength / star.z);
+      if(pixelX >= width || pixelY >= height || pixelX + k < 0.0f || pixelY + k < 0.0f) continue;
+      unsigned int pixelRadius = k;
       uint8_t brightness = star.o * 255;
       auto pixelColor = Color(brightness,brightness,brightness);
       gfx->FillRect(pixelX, pixelY, pixelRadius, pixelRadius, pixelColor);

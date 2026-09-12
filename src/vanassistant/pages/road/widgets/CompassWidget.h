@@ -1,6 +1,7 @@
 #pragma once
 
 #include <DrzGraphics.h>
+#include <string>
 
 #include <Widget.h>
 
@@ -92,10 +93,21 @@ class CompassWidget : public Widget {
     }
 
     void DrawCompassBar() {
-      compassBarSprite->SetSampleMode(Sprite::Mode::PERIODIC);
+      // The bar wraps around: rather than PERIODIC sampling, which costs two
+      // integer modulos per pixel, wrap the offset once and draw the window
+      // as two plain partial sprites when it straddles the end of the strip.
       int nCompassOffset = (heading/360.0f)*(float)compassBarSprite->width - (((float)compassBarWidth)/2.0f);
-      vi2d displaySize{compassBarWidth+2,compassBarSprite->height};
-      gfx->DrawPartialSprite({compassBarWidgetX+screenX-2, compassBarWidgetY+screenY + ((compassBarHeight-compassBarSprite->height)/2) },compassBarSprite,{nCompassOffset,0},displaySize);
+      nCompassOffset %= compassBarSprite->width;
+      if (nCompassOffset < 0) nCompassOffset += compassBarSprite->width;
+      const int x = compassBarWidgetX+screenX-2;
+      const int y = compassBarWidgetY+screenY + ((compassBarHeight-compassBarSprite->height)/2);
+      const int w = compassBarWidth+2;
+      const int h = compassBarSprite->height;
+      const int first = std::min(w, compassBarSprite->width - nCompassOffset);
+      gfx->DrawPartialSprite(x, y, compassBarSprite, nCompassOffset, 0, first, h);
+      if (first < w) {
+        gfx->DrawPartialSprite(x + first, y, compassBarSprite, 0, 0, w - first, h);
+      }
     }
 
     void DrawDirection() {
@@ -104,13 +116,21 @@ class CompassWidget : public Widget {
       gfx->DrawPartialSprite({screenX+compassDirWidgetX, screenY+compassDirWidgetY}, compassDirSpriteSheet, spriteSheetPos, compassDirSize);
     }
 
+    std::string headingText;
+    rect headingTextBounds = {0, 0, 0, 0};
+    int headingTextValue = -1;
+
     void DrawHeadingText() {
       gfx->SetFont("solidmono8");
-      auto text = std::to_string((int)(heading-360.0f));
-      auto textBounds = gfx->GetTextBounds(text, 0, 0);
-      gfx->DrawText(text, screenX + compassHeadingWidgetX - (textBounds.w/2) , screenY + compassHeadingWidgetY + textBounds.h, WHITE);
+      int value = (int)(heading-360.0f);
+      if(value != headingTextValue) {
+        headingTextValue = value;
+        headingText = std::to_string(value);
+        headingTextBounds = gfx->GetTextBounds(headingText, 0, 0);
+      }
+      gfx->DrawText(headingText, screenX + compassHeadingWidgetX - (headingTextBounds.w/2) , screenY + compassHeadingWidgetY + headingTextBounds.h, WHITE);
 
       //draw "degree" symbol as 3x3 outline square
-      gfx->DrawRect(screenX + compassHeadingWidgetX + textBounds.w/2 + 3, screenY + compassHeadingWidgetY - 1, 3, 3, WHITE);
+      gfx->DrawRect(screenX + compassHeadingWidgetX + headingTextBounds.w/2 + 3, screenY + compassHeadingWidgetY - 1, 3, 3, WHITE);
     }
 };

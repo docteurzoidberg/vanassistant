@@ -21,14 +21,11 @@ class MenuItemWidget : public Widget {
     }
 
     void Load() override {
-      //TODO
-      
+      gfx->SetFont(fontname);
+      textBounds = gfx->GetTextBounds(text, 0, 0);
     }
 
     void Update(float elapsedTime) override {
-      //TODO
-      gfx->SetFont(fontname);
-      textBounds = gfx->GetTextBounds(text, 0, 0);
     }
 
     void Render() override {

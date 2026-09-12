@@ -19,8 +19,10 @@ class SpeedometerWidget : public Widget {
   }
 
   void Update(float elapsedTime) override {
-    speedInt = (int) speed;
-    if(speedInt<0) speedInt = 0;
+    int newSpeed = (int) speed;
+    if(newSpeed<0) newSpeed = 0;
+    if(newSpeed == speedInt && !speedStr.empty()) return;
+    speedInt = newSpeed;
     speedStr = std::to_string(speedInt);
     if(speedInt<10) speedStr = "0" + speedStr;
   }
@@ -31,8 +33,6 @@ class SpeedometerWidget : public Widget {
 
     //Draw speed;
     gfx->SetFont("sevenseg30");
-
-    auto textBounds = gfx->GetTextBounds(speedStr, 0, 0);
 
     if(speedStr.length()>2) {
       gfx->DrawText(speedStr,screenX -19, screenY+60,WHITE);

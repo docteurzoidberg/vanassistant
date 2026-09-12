@@ -110,18 +110,19 @@ Trois choses, toutes dans l'outil, aucune dans l'app :
 | `--json` / `--compare` | écrire / rejouer une baseline |
 | `--dump` / `--verify` | enregistrer / vérifier l'image |
 
-## Profil de référence (2026-09-10, x86_64, -O2, 320x240, dt 16.667)
+## Profil de référence (2026-09-12, x86_64, -O2, 320x240, dt 16.667)
 
-`menu` remesurée le 2026-09-12 après l'ajout des quatre roues (656 triangles
-de plus) et la suppression du double `Load()` qui dessinait la caisse deux
-fois : 0,367 → 0,305 ms. Les autres lignes datent du 2026-09-10.
+Remesuré après l'allègement des widgets de la page `road` (barres de vitesse
+en spans, sprites binaires en `MASK`, fin du `PERIODIC`, rejet des étoiles
+hors écran) et l'implémentation de `GetPixelBuffer()` dans `DrzEngine_PGE`,
+qui donne au rastériseur 3D un chemin sans appel virtuel par pixel.
 
-| Page | Frame | Poste dominant |
-| --- | --- | --- |
-| `menu` | 0,305 ms | `WidgetJ7Scene3d` 287 µs — **96,0 %** |
-| `road` | 0,281 ms | `RoadWidget` 166 µs (60 %), `DistanceWidget` 39 µs (14 %) |
-| `park` | 0,005 ms | vide |
-| `assistant` | 0,160 ms | tout dans `page->Render()` (158 µs) |
+| Page | Frame | Avant | Poste dominant |
+| --- | --- | --- | --- |
+| `menu` | 0,280 ms | 0,306 | `WidgetJ7Scene3d` — **~96 %** |
+| `road` | 0,179 ms | 0,274 | `RoadWidget` 96 µs (55 %), `DistanceWidget` 29 µs (16 %) |
+| `park` | 0,005 ms | 0,005 | vide |
+| `assistant` | 0,110 ms | 0,162 | tout dans `page->Render()` |
 
 Deux observations structurelles à garder en tête :
 

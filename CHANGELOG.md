@@ -78,6 +78,38 @@ d'environnement personnel (dotfiles, PATH…).
   (qui la lit en ligne 3).
 
 ### Modifié
+- **Widgets de la page `road` allégés** — 0,274 → 0,179 ms par frame
+  (−35 %, `widgetbench --frames 1000 --compare`, x86 -O2, 320x240). Tout est
+  vérifié bit-identique avec `--verify` sur `road` (1200 frames, dont le
+  passage 9→0 du compteur) et `menu`, sauf le point 1 :
+  1. `RoadWidget` (167 → 96 µs) : la barre de vitesse était 49 lignes 3D
+     verticales par côté, blendées à alpha 64 ; là où la perspective les
+     serrait, elles repassaient jusqu'à ~11 fois sur les mêmes pixels — c'est
+     ce qui la faisait s'éclaircir vers l'horizon. Elle est maintenant dessinée
+     ligne d'écran par ligne d'écran avec l'alpha qu'aurait laissé ce nombre de
+     passages, recalculée seulement quand la vitesse change. Même traitement
+     pour les lignes horizontales qui tombent sur la même ligne d'écran près de
+     l'horizon. **Seul changement visible : le moiré des barres disparaît, le
+     dégradé reste.** Le sprite J7 passe en `MASK` (son alpha est 0 ou 255).
+  2. `SimpleVerticalGaugeWidget` (18 → 10 µs chacun) et les chiffres de
+     `DistanceWidget` (38 → 29 µs) : masques et chiffres en `MASK` au lieu
+     d'`ALPHA` — seul `counterdigitmask` a un vrai dégradé d'alpha et reste en
+     `ALPHA`.
+  3. `CompassWidget` et `DistanceWidget` : plus d'échantillonnage `PERIODIC`
+     (deux modulos entiers par pixel — ~7000 divisions logicielles par frame
+     sur ARM1176, qui n'a pas d'instruction de division). L'offset est replié
+     une fois et la fenêtre dessinée en deux `DrawPartialSprite` normaux.
+     Invisible sur x86, attendu sensible sur le Pi.
+  4. `Starfield` : les étoiles hors écran (~92 % des 750) sont rejetées avant
+     l'appel virtuel à `FillRect`, et la division `focalLength / z` n'est
+     faite qu'une fois au lieu de trois. Le test de magnitude protège aussi
+     la conversion `float → int` quand `z` approche 0.
+  5. `SpeedometerWidget`, `MenuItemWidget`, `CompassWidget` : les mesures de
+     texte (`GetTextBounds`, `std::to_string`) ne sont refaites que quand le
+     texte change ; le speedometer en calculait une par frame sans la lire.
+- **Pages 3D** : `DrzEngine_PGE::GetPixelBuffer()` implémenté côté drzengine
+  (`5d25b9b`, voir son changelog) — `assistant` 0,162 → 0,110 ms (−32 %), `menu`
+  0,306 → 0,280 ms (−8,5 %), image identique.
 - **Documentation agent mise à jour** pour le nouveau pipeline et le banc de
   mesure :
   - `.github/prompts/vanassistant.prompt.md` §7 — la section 3D décrivait un

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <DrzGraphics.h>
+#include <algorithm>
 #include <vector>
 
 #include <Widget.h>
@@ -116,7 +117,7 @@ class AnimatedDigitalCounter {
         }
     
         int screenOffX = ((digitSpriteSize.x+1)*iDigitPos) + (currentDigitSettings.marginLeft);
-        int spriteOffY = 180 + (9-iDigit)*digitSpriteSize.y;
+        int spriteOffY = (9-iDigit)*digitSpriteSize.y;
 
         for(auto animDigit:animDigits) {
           if(animDigit.currentDigit == iDigitVecIndex) {
@@ -130,11 +131,20 @@ class AnimatedDigitalCounter {
           gfx->FillRect(x+screenOffX, y, digitSpriteSize.x, digitSpriteSize.y, currentDigitSettings.bgColor);
         }
 
-        gfx->SetPaintMode(Mode::ALPHA);
-        gfx->DrawPartialSprite(screenOffX+x, y, spriteDigits, (currentDigitSettings.spriteSheetColumn*digitSpriteSize.x), spriteOffY,10,18);
+        //the strip wraps from 9 back to 0 while animating: wrap the offset
+        //once and split the window in two rather than sampling the sprite
+        //PERIODIC, which costs two integer modulos per pixel
+        const int spriteOffX = currentDigitSettings.spriteSheetColumn*digitSpriteSize.x;
+        if(spriteOffY < 0) spriteOffY += spriteDigits->height;
+        const int firstRows = std::min(digitSpriteSize.y, spriteDigits->height - spriteOffY);
+        gfx->SetPaintMode(Mode::MASK);
+        gfx->DrawPartialSprite(screenOffX+x, y, spriteDigits, spriteOffX, spriteOffY, digitSpriteSize.x, firstRows);
+        if(firstRows < digitSpriteSize.y) {
+          gfx->DrawPartialSprite(screenOffX+x, y+firstRows, spriteDigits, spriteOffX, 0, digitSpriteSize.x, digitSpriteSize.y-firstRows);
+        }
 
         //draw digit mask
-        
+        gfx->SetPaintMode(Mode::ALPHA);
         gfx->DrawPartialSprite(screenOffX+x, y, spriteDigitMask, (currentDigitSettings.spriteSheetColumn*digitSpriteSize.x),0, 10,18);
         gfx->SetPaintMode(Mode::NORMAL);
       }
@@ -175,8 +185,6 @@ class DistanceWidget : public Widget {
       counterSpritesheet = new Sprite(COUNTERDIGITS_SPRITE_WIDTH, COUNTERDIGITS_SPRITE_HEIGHT, COUNTERDIGITS_SPRITE_DATA);
       counterDigitMask = new Sprite(COUNTERDIGITMASK_SPRITE_WIDTH, COUNTERDIGITMASK_SPRITE_HEIGHT, COUNTERDIGITMASK_SPRITE_DATA);
 
-      counterSpritesheet->SetSampleMode(Sprite::Mode::PERIODIC);
-      
       counterTotal = new AnimatedDigitalCounter(gfx, 6, counterSpritesheet, counterDigitMask, {10,18}, {
         {.spriteSheetColumn=0, .bgColor=BLACK},
         {.spriteSheetColumn=0, .bgColor=BLACK},

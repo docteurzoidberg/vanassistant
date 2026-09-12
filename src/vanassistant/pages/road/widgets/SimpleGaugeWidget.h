@@ -51,7 +51,7 @@ class SimpleVerticalGaugeWidget : public Widget {
 
       //Draw front mask
       if(mask!=nullptr) {
-        gfx->SetPaintMode(Mode::ALPHA);
+        gfx->SetPaintMode(Mode::MASK);
         gfx->DrawSprite(screenX, screenY, mask);
         gfx->SetPaintMode(Mode::NORMAL);
       }
