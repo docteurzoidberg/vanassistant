@@ -50,7 +50,10 @@ d'environnement personnel (dotfiles, PATH…).
     100) — colonnes identiques à avant, 2 px plus haut (`+60` supprimé).
   - `VerticalTextAnimator` : la ligne *i* occupe la bande
     `[lineHeight·i, lineHeight·(i+1))` au lieu d'une baseline à
-    `lineHeight·(i+1)` ; curseur posé sur la baseline via `GetFontAscent()`.
+    `lineHeight·(i+1)` ; curseur posé sur la baseline via `GetFontAscent()`
+    (bas du curseur aligné sur le bas des majuscules — la première version
+    de `GetFontAscent()` comptait une ligne de moins et le curseur finissait
+    1 px trop haut, corrigé côté moteur sans toucher aux appelants).
     Conséquence : le texte de la page `assistant` commence à `y = 0` (la marge
     de 4 px d'avant était un artefact de la sémantique baseline ; remettre
     `rectY = 4` dans `PageAssistant` si on la veut) et le curseur de 6 px
