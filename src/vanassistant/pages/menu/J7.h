@@ -64,7 +64,7 @@ class J7 {
     static constexpr float WHEEL_BACK_Z = 0.703f;
 
     // rad/s
-    static constexpr float WHEEL_SPIN_RATE = 3.0f;
+    static constexpr float WHEEL_SPIN_RATE = 2.0f;
 
     // Matrices multiply row vectors here (p' = p * M), so the leftmost factor
     // is applied first: spin about the wheel's own axle, turn it to face its

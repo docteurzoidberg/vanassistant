@@ -105,6 +105,20 @@ d'environnement personnel (dotfiles, PATH…).
   ces modifications — relancer `vanassistant-build-all` avant de s'y fier.
 
 ### Ajouté
+- **Couleur par modèle dans la scène 3D : pneus sombres, jantes claires.**
+  `SceneWidget::AddModel()` écrivait `WHITE` en dur sur chaque triangle ; il
+  prend maintenant la couleur du `triangleref` (`ref.color`), que
+  `drz::Model` remplit depuis son nouveau membre `color` (drzengine,
+  `DrzGraphics.h`). L'étage d'éclairage de GFX3D multiplie déjà la couleur
+  de base par l'intensité, donc le contraste tient à tous les angles, et les
+  trois sommets gardant la même valeur, le rastériseur reste sur son chemin
+  plat — page `menu` mesurée à 0,308 ms, inchangée.
+  - `J7WheelModel` pose `TYRE_COLOR = VERY_DARK_GREY` comme base, puis
+    recolore en `RIM_COLOR = GREY` les triangles de la jante et du moyeu,
+    reconnus dans la géométrie (face +x, rayon < 0,2 : les anneaux vont de
+    0,048 à 0,195, le flanc du pneu monte à 0,246) — 82 triangles sur 164.
+    Aucun fichier de modèle ni matériau ajouté.
+  - La caisse et les modèles de Scout gardent le défaut `WHITE`.
 - **Les quatre roues du J7 dans la scène 3D du menu.** `J7WheelModel`
   (`pages/menu/models/J7Model.h`) reçoit la géométrie de `models/J7_wheel.obj`
   (84 sommets / 164 triangles) et `J7::Update()` (`pages/menu/J7.h`) place les
@@ -122,8 +136,9 @@ d'environnement personnel (dotfiles, PATH…).
     fixes pendant que le van tourne. L'ancien code faisait
     `rotation_caisse · spin`, ce qui aurait fait tourner les roues autour de
     l'axe X du monde au lieu de leur essieu.
-  - **Vitesse constante** (`WHEEL_SPIN_RATE` = 3 rad/s), animation de menu
-    indépendante de la vitesse réelle du van, sur décision du 2026-09-12.
+  - **Vitesse constante** (`WHEEL_SPIN_RATE` = 2 rad/s, un tour en ~3 s ;
+    3 rad/s jugé un peu rapide à l'écran), animation de menu indépendante de
+    la vitesse réelle du van, sur décision du 2026-09-12.
     `SetSpeed()` / `isMoving`, jamais appelés, sont supprimés. `wheelYaw`
     (braquage des roues avant) reste à 0, rien ne le pilote.
   - Vérifié sur un tour complet du tourne-disque via `widgetbench --dump`

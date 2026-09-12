@@ -2,6 +2,7 @@
 
 #include <DrzGraphics.h>
 
+#include <cmath>
 #include <vector>
 
 using namespace drz;
@@ -1383,9 +1384,27 @@ public:
   };
   //clang-format on
 
+  // Colours under full light; the pipeline scales them down with the angle to
+  // the light, so the tyre stays darker than the body at every angle.
+  inline static const Color TYRE_COLOR = VERY_DARK_GREY;
+  inline static const Color RIM_COLOR = GREY;
+
+  // The rim and hub are the triangles on the +x face inside the tyre's
+  // sidewall: their rings go from r = 0.048 (hub) to 0.195, the sidewall
+  // reaches 0.246. 82 of the 164 triangles.
+  static constexpr float RIM_RADIUS = 0.2f;
+
   J7WheelModel() : Model(&verts, &faces) {
+    color = TYRE_COLOR;
     // Load model
     SetupModel();
+    for (auto &tri : tris) {
+      bool rim = true;
+      for (const vec3d *p : tri.p)
+        rim = rim && p->x > 0.0f && std::hypot(p->y, p->z) < RIM_RADIUS;
+      if (rim)
+        tri.color = RIM_COLOR;
+    }
   }
   void Update(float elapsedTime) override {
     // Update model

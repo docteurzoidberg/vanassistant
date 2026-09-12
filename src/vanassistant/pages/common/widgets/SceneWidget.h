@@ -60,10 +60,13 @@ public:
     entry.tris.reserve(model->tris.size());
     for (const auto &ref : model->tris) {
       GFX3D::triangle tri;
+      // One colour per triangle, from the model. The lighting stage scales it
+      // by the light intensity, and giving all three vertices the same value
+      // keeps the rasteriser on its flat-colour path.
       for (int i = 0; i < 3; i++) {
         tri.p[i] = {ref.p[i]->x, ref.p[i]->y, ref.p[i]->z, 1.0f};
         tri.t[i] = {0.0f, 0.0f, 0.0f};
-        tri.col[i] = drz::WHITE;
+        tri.col[i] = ref.color;
       }
       entry.tris.push_back(tri);
     }
