@@ -81,7 +81,7 @@ void PageAssistant::Load() {
   //sceneScout3d->SetJawOpening(0.5f);
 
   //textanimator
-  textAnimator = new TextAnimator("solidmono8", 0.1f, 1.5f, 0.5f, 8, 16, 4, gfx->GetScreenHeight() - 6, gfx->GetScreenWidth() - 8, 6, WHITE, true);
+  textAnimator = new TextAnimator("solidmono8", 0.1f, 1.5f, 0.5f, 8, 16, 4, gfx->GetScreenHeight() - 20, gfx->GetScreenWidth() - 8, 6, WHITE, true);
   textAnimator->QueueText("Hello, I am your assistant.");
   textAnimator->QueueText("I am here to help you.");
   
@@ -206,7 +206,7 @@ void  PageAssistant::DrawFPS(uint32_t fps) {
     auto text = std::to_string(fps);
     auto textsize = gfx->GetTextBounds(text, 0, 0);
     auto x = gfx->GetScreenWidth() - textsize.w - 4;
-    auto y = 18;
+    auto y = 4;
     gfx->DrawText(text, x, y, YELLOW);
   }
 }

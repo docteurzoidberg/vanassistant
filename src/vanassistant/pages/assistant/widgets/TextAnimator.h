@@ -13,7 +13,7 @@ class TextAnimator : public Widget {
 public:
   TextAnimator(std::string fontname, float typeSpeed, float pauseTime, float cursorBlinkRate, float cursorWidth, float cursorHeight, int x, int y, int width, int height, Color col= WHITE, bool fillBg = true)
     : Widget(x, y, width, height), engine(DrzEngine::Get()), gfx(DrzGraphics::Get()), fontname(fontname), typeSpeed(typeSpeed), pauseTime(pauseTime), cursorBlinkRate(cursorBlinkRate), cursorWidth(cursorWidth), cursorHeight(cursorHeight), col(col), 
-      currentIndex(0), isTyping(false), cursorVisible(true), firstMessage(true), displayText(true), fillBg(fillBg) {
+      currentIndex(0), isTyping(false), cursorVisible(true), firstMessage(true), displayText(true), fillBg(fillBg), xOffset(x), yOffset(y) {
 
     lastUpdate = engine->Now();
     lastCursorBlink = engine->Now();
@@ -51,12 +51,12 @@ public:
     if (displayText) {
       //draw black rectangle behind text
       if(fillBg) {
-        gfx->FillRect(0, yOffset-18, gfx->GetScreenWidth() , 24, BLACK);
+        gfx->FillRect(0, yOffset-4, gfx->GetScreenWidth() , 24, BLACK);
       }
       std::string toDraw = currentText.substr(0, currentIndex);
 
       gfx->SetFont(fontname); //TODO: set font
-      gfx->DrawText(toDraw, xOffset, yOffset-2, WHITE);
+      gfx->DrawText(toDraw, xOffset, yOffset, WHITE);
     
       DrawCursor(xOffset, yOffset, toDraw, col);
     }
@@ -146,7 +146,8 @@ private:
       //auto cursorHeight = f->yAdvance - 4;
 
       int cursorX = x + textSize.w+2;
-      int cursorY = y - cursorHeight;
+      //bottom of the cursor on the baseline
+      int cursorY = y + gfx->GetFontAscent() - cursorHeight;
 
       gfx->FillRect(cursorX, cursorY, cursorWidth, cursorHeight, color); // Draw the cursor as an 8x8 rectangle
     }

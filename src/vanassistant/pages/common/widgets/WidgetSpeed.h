@@ -37,7 +37,7 @@ class WidgetSpeed : public Widget {
     void Render() override {
       //draw text centered
       gfx->SetFont(speedFont);
-      DrawText(std::to_string(speed),  (width - textBounds.w) / 2,  (height - textBounds.h) / 2, Color(255, 255, 255)); 
+      DrawText(std::to_string(speed), (width - textBounds.w) / 2 - textBounds.x, (height - textBounds.h) / 2 - textBounds.y, Color(255, 255, 255)); 
     }
 
 

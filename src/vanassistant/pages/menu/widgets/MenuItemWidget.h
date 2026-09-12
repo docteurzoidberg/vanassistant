@@ -31,8 +31,8 @@ class MenuItemWidget : public Widget {
     void Render() override {
       gfx->SetFont(fontname);
 
-      //std::cout << "width: " << width << " textBounds.w: " << textBounds.w << " textBounds.h: " << textBounds.h << std::endl;
-      DrawText(text,  (width-textBounds.w)/2,  height / 2 + textBounds.h/2, Color(255, 255, 255)); 
+      //centre the ink; textBounds.x/y is the ink inset from the pen position
+      DrawText(text, (width - textBounds.w) / 2 - textBounds.x, (height - textBounds.h) / 2 - textBounds.y, Color(255, 255, 255)); 
 
       //draw border
       DrawLine(0, 0, width, 0, Color(255, 255, 255));

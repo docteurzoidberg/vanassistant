@@ -128,7 +128,7 @@ class CompassWidget : public Widget {
         headingText = std::to_string(value);
         headingTextBounds = gfx->GetTextBounds(headingText, 0, 0);
       }
-      gfx->DrawText(headingText, screenX + compassHeadingWidgetX - (headingTextBounds.w/2) , screenY + compassHeadingWidgetY + headingTextBounds.h, WHITE);
+      gfx->DrawText(headingText, screenX + compassHeadingWidgetX - (headingTextBounds.w/2) , screenY + compassHeadingWidgetY - headingTextBounds.y, WHITE);
 
       //draw "degree" symbol as 3x3 outline square
       gfx->DrawRect(screenX + compassHeadingWidgetX + headingTextBounds.w/2 + 3, screenY + compassHeadingWidgetY - 1, 3, 3, WHITE);

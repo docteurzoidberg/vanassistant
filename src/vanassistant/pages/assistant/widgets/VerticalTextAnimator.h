@@ -60,26 +60,18 @@ public:
 
     gfx->SetFont(fontname);
 
+    //line i occupies the band [drawY + lineHeight * i, drawY + lineHeight * (i + 1))
     for (size_t i = 0; i < drawnLines.size(); ++i) {
-
-      auto y = drawY + lineHeight * (i+1);
-
-      //std::cout << "drawY: " << drawY << " lineHeight: " << lineHeight << " i: " << i << " y: " << y << std::endl;
-
-      //engine->SetCursorPos(rectX,  drawY + lineHeight * (i+1));
-      gfx->DrawText(drawnLines[i], rectX, y, color);
+      gfx->DrawText(drawnLines[i], rectX, drawY + lineHeight * i, color);
 
       //TODO: remove lines as it scrolls off the screen
     }
 
     std::string toDraw = currentText.substr(0, currentIndex);
-    //engine->SetCursorPos(rectX,  drawY+ lineHeight * drawnLines.size());
-    auto y = drawY + lineHeight * (drawnLines.size()+1);
-    //std::cout << "drawY: " << drawY << " lineHeight: " << lineHeight  << " y: " << y << std::endl;
+    auto y = drawY + lineHeight * drawnLines.size();
     gfx->DrawText(toDraw, rectX, y, color);
 
-    //DrawCursor(rectX,  -(lineHeight * (drawnLines.size()+1)), toDraw, color);
-    DrawCursor(rectX,  y-cursorHeight, toDraw, color);
+    DrawCursor(rectX, y, toDraw, color);
   }
 
 private:
@@ -167,6 +159,7 @@ private:
     }
   }
 
+  // (x, y) is the top-left of the line box the cursor belongs to
   void DrawCursor(int x, int y, const std::string& toDraw, Color color) {
     //if (cursorVisible) {
     //if (cursorVisible && (isTyping || (!isTyping && !textQueue.empty()))) {
@@ -178,7 +171,8 @@ private:
 
 
       int cursorX = x + textSize.w+2;
-      int cursorY = y;
+      //bottom of the cursor on the baseline
+      int cursorY = y + gfx->GetFontAscent() - cursorHeight;
 
       //if()
 

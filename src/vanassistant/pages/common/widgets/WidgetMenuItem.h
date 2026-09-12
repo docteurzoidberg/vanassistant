@@ -37,7 +37,7 @@ class WidgetMenuItem : public Widget {
     void Render() override {
       //draw text centered
       gfx->SetFont(menuItemFont);
-      DrawText(text,  (width - textBounds.w) / 2,  (height - textBounds.h) / 2, Color(255, 255, 255)); 
+      DrawText(text, (width - textBounds.w) / 2 - textBounds.x, (height - textBounds.h) / 2 - textBounds.y, Color(255, 255, 255)); 
 
       //draw border
       DrawLine(0, 0, width, 0, Color(255, 255, 255));

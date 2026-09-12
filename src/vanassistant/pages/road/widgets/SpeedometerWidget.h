@@ -15,7 +15,13 @@ class SpeedometerWidget : public Widget {
   }
 
   void Load() override {
-    //TODO
+    // Seven-segment digits sit in fixed-width cells, so the ink's right edge
+    // only depends on the digit count. Anchor it where a centred two-digit
+    // speed ends: the units digit stays put when the speed reaches 100 and
+    // the hundreds digit spills to the left.
+    gfx->SetFont("sevenseg30");
+    rect twoDigits = gfx->GetTextBounds("00", 0, 0);
+    textRightEdge = (width + twoDigits.w) / 2;
   }
 
   void Update(float elapsedTime) override {
@@ -25,21 +31,17 @@ class SpeedometerWidget : public Widget {
     speedInt = newSpeed;
     speedStr = std::to_string(speedInt);
     if(speedInt<10) speedStr = "0" + speedStr;
+    gfx->SetFont("sevenseg30");
+    textBounds = gfx->GetTextBounds(speedStr, 0, 0);
   }
 
   void Render() override {
     //debug
     //gfx->FillRect(screenX, screenY, width, height, Color(0,255,255));
 
-    //Draw speed;
+    //Draw speed, right-aligned, line box at the top of the widget
     gfx->SetFont("sevenseg30");
-
-    if(speedStr.length()>2) {
-      gfx->DrawText(speedStr,screenX -19, screenY+60,WHITE);
-    }
-    else {
-      gfx->DrawText(speedStr,screenX + 22,screenY+60,WHITE);
-    }
+    gfx->DrawText(speedStr, screenX + textRightEdge - (textBounds.x + textBounds.w), screenY, WHITE);
   }
 
   void SetSpeed(float speed) {
@@ -51,5 +53,7 @@ class SpeedometerWidget : public Widget {
     float speed = 0.0f;
     std::string speedStr = "";
     int speedInt = 0;
+    rect textBounds = {0, 0, 0, 0};
+    int textRightEdge = 0;
 
 };

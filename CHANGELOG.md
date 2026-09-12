@@ -23,6 +23,50 @@ d'environnement personnel (dotfiles, PATH…).
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
 ### Corrigé
+- **`DrawText` : `y` est désormais le haut du texte, plus la ligne de base.**
+  Le rastériseur de `DrzGraphics` (`drzengine/src/DrzGraphics.cpp`) est un
+  portage d'Adafruit GFX où le curseur est la *baseline* : chaque glyphe est
+  dessiné à `y + yOffset` avec `yOffset < 0` (−10 pour les majuscules de
+  `Solid_Mono8pt7b`). `DrawText("BACK IN 5", 0, 0)` sur la page `menu`
+  peignait donc les lignes −10..0 — une seule visible — et tous les autres
+  appelants compensaient à la main (`+ bounds.h`, `+ 60`, `- 2`, `18`), de
+  façon incohérente (`WidgetMenuItem`/`WidgetSpeed` traitaient déjà `y`
+  comme le haut et dessinaient ~11 px trop haut). Prouvé par un harnais qui
+  compile `DrzGraphics.cpp` contre un backend enregistreur : avant,
+  189 pixels dont 32 visibles ; après, 189/189. Côté moteur, `DrawText` et
+  `GetTextBounds` décalent le curseur de `GetFontAscent()` (nouveau, max de
+  `-yOffset` sur la police, mis en cache) : la position verticale ne dépend
+  que de la police, jamais de la chaîne, donc une valeur qui change
+  (vitesse, compte à rebours) ne saute pas. Contrat documenté dans
+  `drzengine/docs/text-rendering.md`. Appelants nettoyés :
+  - `PageMenu` : « BACK IN n » enfin visible en haut de l'écran (lignes 2–12).
+  - `MenuItemWidget` : `height/2 + h/2` → `(height - h)/2 - bounds.y` ;
+    libellés 1 px plus haut et 1 px plus à gauche (encre centrée exactement).
+  - `CompassWidget` : `+ bounds.h` → `- bounds.y` (encre calée sur
+    `compassHeadingWidgetY`, 1 px plus haut).
+  - `SpeedometerWidget` : les offsets `-19`/`+22` selon le nombre de chiffres
+    sont remplacés par un calage à droite sur la position d'une vitesse à
+    deux chiffres centrée (le chiffre des unités ne bouge pas en passant à
+    100) — colonnes identiques à avant, 2 px plus haut (`+60` supprimé).
+  - `VerticalTextAnimator` : la ligne *i* occupe la bande
+    `[lineHeight·i, lineHeight·(i+1))` au lieu d'une baseline à
+    `lineHeight·(i+1)` ; curseur posé sur la baseline via `GetFontAscent()`.
+    Conséquence : le texte de la page `assistant` commence à `y = 0` (la marge
+    de 4 px d'avant était un artefact de la sémantique baseline ; remettre
+    `rectY = 4` dans `PageAssistant` si on la veut) et le curseur de 6 px
+    dépasse d'1 px au-dessus de l'ascent de 5 px de `solidmono4`.
+  - `TextAnimator` (non rendu aujourd'hui) : `xOffset`/`yOffset` n'étaient
+    **jamais initialisés** ; ils le sont depuis `x`/`y`, `y` devient le haut
+    de la ligne (`PageAssistant` passe `H - 20` au lieu de `H - 6`, même
+    rendu).
+  - `PageAssistant::DrawFPS` : `y = 18` → `y = 4` (même marge qu'en x).
+  - `WidgetMenuItem`/`WidgetSpeed` (`pages/common/`, non compilés) : formule
+    de centrage alignée sur `MenuItemWidget`.
+  Deux bugs moteur corrigés au passage : `_drawChar(uint16_t x, uint16_t y)`
+  faisait disparaître entièrement un texte à coordonnée négative (−1 →
+  65535) au lieu de le clipper ; `GetTextBounds("")` renvoyait de la mémoire
+  non initialisée (les animateurs l'appellent à chaque première frame de
+  ligne).
 - **La caisse du J7 était dessinée deux fois.** `WidgetJ7Scene3d` appelait
   `Load()` dans son constructeur, et `DisplayPageManager::Load()`
   (`drzengine/src/DisplayPageManager.cpp:24`) le rappelle sur chaque widget de
