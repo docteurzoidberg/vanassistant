@@ -112,9 +112,13 @@ Trois choses, toutes dans l'outil, aucune dans l'app :
 
 ## Profil de référence (2026-09-10, x86_64, -O2, 320x240, dt 16.667)
 
+`menu` remesurée le 2026-09-12 après l'ajout des quatre roues (656 triangles
+de plus) et la suppression du double `Load()` qui dessinait la caisse deux
+fois : 0,367 → 0,305 ms. Les autres lignes datent du 2026-09-10.
+
 | Page | Frame | Poste dominant |
 | --- | --- | --- |
-| `menu` | 0,367 ms | `WidgetJ7Scene3d` 349 µs — **96,8 %** |
+| `menu` | 0,305 ms | `WidgetJ7Scene3d` 287 µs — **96,0 %** |
 | `road` | 0,281 ms | `RoadWidget` 166 µs (60 %), `DistanceWidget` 39 µs (14 %) |
 | `park` | 0,005 ms | vide |
 | `assistant` | 0,160 ms | tout dans `page->Render()` (158 µs) |

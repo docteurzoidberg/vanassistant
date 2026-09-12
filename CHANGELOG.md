@@ -23,6 +23,14 @@ d'environnement personnel (dotfiles, PATH…).
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
 ### Corrigé
+- **La caisse du J7 était dessinée deux fois.** `WidgetJ7Scene3d` appelait
+  `Load()` dans son constructeur, et `DisplayPageManager::Load()`
+  (`drzengine/src/DisplayPageManager.cpp:24`) le rappelle sur chaque widget de
+  chaque page : les cinq modèles étaient ajoutés deux fois à la scène, soit
+  2912 triangles par frame au lieu de 1456. L'appel du constructeur est retiré
+  et `Load()` fait `Clear()` d'abord. Résultat sur la page `menu`
+  (`widgetbench --page menu --frames 1000 --dt 16.667`) : 0,367 → 0,305 ms
+  **avec** les 656 triangles des roues en plus.
 - **`tools/obj-viewer`** — l'outil est réparé pour servir de banc de test du
   pipeline 3D de drzengine, isolé de vanassistant :
   - La direction du soleil était passée en argument `pos` de
@@ -97,6 +105,30 @@ d'environnement personnel (dotfiles, PATH…).
   ces modifications — relancer `vanassistant-build-all` avant de s'y fier.
 
 ### Ajouté
+- **Les quatre roues du J7 dans la scène 3D du menu.** `J7WheelModel`
+  (`pages/menu/models/J7Model.h`) reçoit la géométrie de `models/J7_wheel.obj`
+  (84 sommets / 164 triangles) et `J7::Update()` (`pages/menu/J7.h`) place les
+  quatre instances aux positions relevées dans la scène Blender :
+  x = ±0,539, y = +0,623, z = −0,935 (avant) / +0,703 (arrière). Les roues
+  gauches sont tournées de 180° en Y pour présenter la jante vers l'extérieur
+  (elle n'est que sur la face +x du maillage), avec le sens de rotation
+  inversé pour rouler dans le même sens que les droites.
+  - **Composition des matrices.** `drz::Model` ne porte qu'une rotation et une
+    translation, que `SceneWidget` compose en « rotation autour de l'origine
+    du modèle, puis translation ». Une roue a donc pour rotation
+    `spin · orientation · rotation_caisse` (produit de vecteurs lignes, le
+    facteur de gauche s'applique en premier) et pour translation son offset
+    **tourné par la rotation de la caisse** — sinon les roues resteraient
+    fixes pendant que le van tourne. L'ancien code faisait
+    `rotation_caisse · spin`, ce qui aurait fait tourner les roues autour de
+    l'axe X du monde au lieu de leur essieu.
+  - **Vitesse constante** (`WHEEL_SPIN_RATE` = 3 rad/s), animation de menu
+    indépendante de la vitesse réelle du van, sur décision du 2026-09-12.
+    `SetSpeed()` / `isMoving`, jamais appelés, sont supprimés. `wheelYaw`
+    (braquage des roues avant) reste à 0, rien ne le pilote.
+  - Vérifié sur un tour complet du tourne-disque via `widgetbench --dump`
+    (8 frames converties en PNG) : roues sous la caisse aux quatre positions,
+    jantes dehors des deux côtés, aucun décrochage pendant la rotation.
 - **`models/J7_wheel.obj`** — la roue du J7, extraite de l'objet `Circle` de
   l'export Blender `Van_Peugeot_J7(1).obj` (Blender 4.2, 26/02/2025, dossier
   Downloads). 84 sommets / 164 triangles : cylindre à 12 segments, pneu de

@@ -16,10 +16,12 @@ class WidgetJ7Scene3d : public SceneWidget {
       this->width = width;
       this->height = height;
       j7 = std::make_unique<J7>();
-      Load();
+      // No Load() here: DisplayPageManager::Load() calls it on every widget of
+      // every page, and the models were ending up in the scene twice.
     }
 
     void Load() override {
+      Clear();
       for(auto model : j7->GetModels()) {
         AddModel(model);
       }
