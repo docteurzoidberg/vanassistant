@@ -106,6 +106,8 @@ Sur WASM la sortie est `vanassistant.html`.
 │   ├── object-to-header/             # OBJ → header C
 │   ├── obj-viewer/                   # Visualiseur OBJ (X11, contrôle visuel)
 │   ├── gfx3d-bench/                  # Bench headless du pipeline 3D (perfs)
+│   ├── widget-bench/                 # Bench headless des widgets/pages (perfs)
+│   ├── common/                       # Plomberie partagée des bancs de mesure
 │   ├── serial-gui/                   # GUI diagnostic série
 │   └── project-generator/            # Générateur de projets DrzEngine
 ├── test_projects/                    # Projets de test isolés (PGE, gfx3d, widgets…)
@@ -181,6 +183,31 @@ Le port série est passé en CLI : `--serial /dev/ttyAMA0 --bauds 115200`.
     Mesure de **performance** : `tools/gfx3dbench` — voir la skill
     `vanassistant-gfx3d-bench`, qui porte le protocole de comparaison et le
     plancher de bruit de 3 % à respecter.
+
+## 7bis. Widgets et pages — mesure
+
+`tools/widgetbench` mesure le système de widgets page par page et widget par
+widget. Voir la skill `vanassistant-widget-bench`.
+
+C'est un **second `main()` par-dessus les sources de l'app** : son CMakeLists
+compile `src/vanassistant/*.cpp` et il appelle `VanAssistantApp::Setup()`, donc
+il mesure les pages et widgets que l'app construit réellement. Ne jamais y
+recréer des pages — l'outil dériverait de l'app.
+
+Il est headless sans plateforme factice : olcPixelGameEngine crée sa fenêtre
+dans `Start()`, pas dans `Construct()`, donc lui fournir un `olc::Sprite` comme
+cible de dessin et piloter `DrzEngine::Loop()` suffit.
+
+Trois faits utiles au-delà de la mesure :
+
+- `DisplayPageManager::GoToPage(nom)` sélectionne une page par programme ; les
+  pages sont nommées `menu`, `road`, `park`, `assistant`.
+- `park` et `assistant` déclarent **zéro widget** — les leurs ne passent pas par
+  `AddWidget()`, donc `DisplayPageManager` ne les voit pas et `isVisible` n'a
+  aucun effet sur eux ; leurs pages les rendent elles-mêmes.
+- La page `assistant` **n'est pas reproductible** : `Scout.h` sème son
+  générateur depuis `std::random_device`. Toute vérification d'image doit
+  utiliser `--page menu|road|park`.
 
 ## 8. Inputs
 

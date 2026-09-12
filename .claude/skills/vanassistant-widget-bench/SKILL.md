@@ -1,0 +1,128 @@
+---
+name: vanassistant-widget-bench
+description: Mesure les performances du système de widgets de VanAssistant page par page et widget par widget avec l'outil headless tools/widget-bench, et vérifie qu'une modification n'a pas changé l'image rendue. À utiliser quand l'utilisateur demande "mesure les perfs des widgets", "quelle page est la plus lente", "quel widget coûte le plus cher", "profile l'UI", "est-ce que mon optimisation de widget a gagné quelque chose", "où passe le temps dans le rendu 2D", ou avant/après toute modification d'un widget, d'une page, ou des primitives 2D de DrzGraphics.
+---
+
+# Skill — Mesure de performance des widgets
+
+Mesure le système de widgets de **vanassistant** via `tools/widget-bench`, un
+banc headless et déterministe.
+
+## Ce que l'outil est — et ce qu'il n'est pas
+
+`widget-bench` est un **second `main()` par-dessus les sources de l'app**, pas
+une réimplémentation. Son CMakeLists compile `src/vanassistant/*.cpp` et il
+appelle `VanAssistantApp::Setup()` : les pages, widgets et polices mesurés sont
+exactement ceux que l'app construit. Ne jamais « simplifier » en recréant des
+pages dans l'outil — il mesurerait alors autre chose que l'app.
+
+Il est headless sans aucun artifice : olcPixelGameEngine crée sa fenêtre dans
+`Start()`, pas dans `Construct()`, et l'outil ne pilote que `DrzEngine::Loop()`.
+Pas de fenêtre, pas de vsync, pas de coût de présentation dans les chiffres.
+
+| Besoin | Outil |
+| --- | --- |
+| Chiffrer une page ou un widget | **cette skill** |
+| Vérifier qu'une optimisation UI gagne vraiment | **cette skill** (`--compare`) |
+| Vérifier que l'image n'a pas bougé | **cette skill** (`--dump` / `--verify`) |
+| Mesurer le pipeline 3D lui-même | `vanassistant-gfx3d-bench` |
+| Vérifier visuellement le rendu | `./build/vanassistant.linux_x11` |
+
+## Build
+
+```
+cd tools/build.widgetbench && cmake --build . -j8
+```
+
+Le binaire sort dans `tools/widgetbench` (chemin canonique). Toujours
+reconstruire avant de mesurer : un binaire périmé a déjà fait conclure de
+travers deux fois sur ce projet.
+
+## Le protocole
+
+```bash
+cd tools
+./widgetbench --list                                   # pages et widgets
+./widgetbench --frames 1000 --json /tmp/base.json      # baseline
+#   ... modification ...
+cmake --build build.widgetbench -j8
+./widgetbench --frames 1000 --compare /tmp/base.json
+```
+
+Pour prouver que le rendu n'a pas changé, enregistrer et rejouer :
+
+```bash
+./widgetbench --page road --frames 500 --dump /tmp/road.img
+#   ... modification ...
+./widgetbench --page road --frames 500 --verify /tmp/road.img
+```
+
+Sortie non nulle si l'image a bougé. Un delta de canal ≤ 1 est de l'arrondi
+flottant ; au-delà, l'image a réellement changé.
+
+## Plancher de bruit
+
+L'écart run-à-run est d'environ **2 %** à 1000 frames. `--compare` marque
+`(noise)` tout delta sous 3 %. **Un gain annoncé sous 3 % n'est pas un gain.**
+
+Lire les deltas **par page**, pas l'agrégat : les pages vont de 0,005 à
+0,37 ms, donc une médiane globale bouge dès qu'une page change de coût et
+masque une page qui ralentit pendant qu'une autre accélère.
+
+## Limite connue — la page assistant n'est pas reproductible
+
+`Scout::InitializeRandomGenerator()` (`pages/assistant/Scout.h`) sème un
+`std::default_random_engine` depuis `std::random_device`, que `std::srand`
+n'atteint pas. La page assistant dessine donc autre chose à chaque lancement :
+`--verify` la signalera toujours comme changée, et ses chiffres de temps
+bougent de quelques pour cent d'un run à l'autre.
+
+Les trois autres pages sont bit-identiques d'un run à l'autre. Utiliser
+`--page menu|road|park` pour toute vérification d'image.
+
+Corriger cela demande de semer ce générateur depuis `DrzEngine::Get()->
+GetRandomFloat()` — c'est un changement de comportement de l'app, à ne pas
+faire sans l'accord de l'utilisateur.
+
+## Ce qui rend la mesure déterministe
+
+Trois choses, toutes dans l'outil, aucune dans l'app :
+
+- **Entrées inertes.** `PageRoad::ReadInputs()` saute vers « menu » dès que
+  K1..K4 est pressée. Un `BenchInputs` rend `{false,false,false}` : la page ne
+  bouge pas en cours de mesure.
+- **Horloge virtuelle.** `TextAnimator` et `VerticalTextAnimator` pilotent leur
+  état depuis `IDrzEngine::Now()`. Un décorateur installé par
+  `DrzEngine::Set()` la fait avancer du `--dt` fixe au lieu de l'horloge murale.
+- **`std::srand(--seed)` par page**, pour `Starfield` et les animateurs.
+
+## Options
+
+| Option | Effet |
+| --- | --- |
+| `--page NAME` | une seule page (`menu`, `road`, `park`, `assistant`) |
+| `--list` | pages, widgets, tailles et positions, puis sortie |
+| `--frames N` | frames mesurées par page (défaut 1000) |
+| `--warmup N` | frames non mesurées par page (défaut 100) |
+| `--dt MS` | delta de frame fixe (défaut 16.667) |
+| `--seed N` | graine de `std::rand` (défaut 1) |
+| `--no-breakdown` | saute le détail par widget |
+| `--json` / `--compare` | écrire / rejouer une baseline |
+| `--dump` / `--verify` | enregistrer / vérifier l'image |
+
+## Profil de référence (2026-09-10, x86_64, -O2, 320x240, dt 16.667)
+
+| Page | Frame | Poste dominant |
+| --- | --- | --- |
+| `menu` | 0,367 ms | `WidgetJ7Scene3d` 349 µs — **96,8 %** |
+| `road` | 0,281 ms | `RoadWidget` 166 µs (60 %), `DistanceWidget` 39 µs (14 %) |
+| `park` | 0,005 ms | vide |
+| `assistant` | 0,160 ms | tout dans `page->Render()` (158 µs) |
+
+Deux observations structurelles à garder en tête :
+
+- La page `menu` **est** le pipeline 3D à 97 %. L'optimiser veut dire
+  optimiser `GFX3D` — voir `vanassistant-gfx3d-bench`, pas cette skill.
+- `park` et `assistant` déclarent **zéro widget** : leurs widgets existent mais
+  ne passent pas par `AddWidget()`, donc `DisplayPageManager` ne les voit pas
+  et le détail par widget est vide pour elles. Ce n'est pas un bug de l'outil.

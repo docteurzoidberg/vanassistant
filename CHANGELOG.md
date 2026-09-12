@@ -97,6 +97,105 @@ d'environnement personnel (dotfiles, PATH…).
   ces modifications — relancer `vanassistant-build-all` avant de s'y fier.
 
 ### Ajouté
+- **`models/J7_wheel.obj`** — la roue du J7, extraite de l'objet `Circle` de
+  l'export Blender `Van_Peugeot_J7(1).obj` (Blender 4.2, 26/02/2025, dossier
+  Downloads). 84 sommets / 164 triangles : cylindre à 12 segments, pneu de
+  rayon 0,245 et largeur 0,128, avec jante et moyeu sur la face **+x**. Une
+  seule roue (avant droite), recentrée sur son axe (x = axe de l'essieu),
+  dans le repère de `J7_body.obj` — pour les quatre positions il faut donc
+  translater vers (±0,539 ; +0,623 ; −0,935) à l'avant et
+  (±0,539 ; +0,623 ; +0,703) à l'arrière, et tourner les roues gauches de
+  180° en Y pour mettre la jante dehors.
+  - Cet export est retourné de 180° en X par rapport à `J7_body.obj` (y et z
+    négatifs) : l'extraction applique `(x, −y, −z)`, une rotation propre qui
+    conserve l'enroulement des faces.
+  - L'export de juin 2024 (`Downloads/J7.obj`, celui de
+    `test_projects/test_pgetinker/models/J7.obj`) contient les mêmes roues
+    **avec les normales inversées** (volume signé de `Circle` = −0,088 contre
+    +0,088 dans l'export 2025 et +7,77 pour `J7_body.obj`) : avec
+    `RENDER_CULL_CW` elles se seraient rendues à l'envers. C'est la version
+    2025 qui est bonne ; normales exportées et enroulement concordent sur les
+    164 faces.
+- **`gfx/Van_Peugeot_J7(1).blend`, `gfx/Van_Peugeot_J7_RenderSprites.blend`**
+  — les sources Blender du J7 (caisse, roues, toit, vitres ; le second sert au
+  rendu des sprites de la page Road), récupérées depuis Downloads. Le dépôt
+  n'avait que les `.obj` exportés et les `.blend` de Scout.
+- **`docs/plan-migration-canbus.md`** — plan de migration du protocole série
+  J7 vers un bus CAN physique (« VA-Bus v2 »), en gardant le lien série pour
+  la simulation locale et les outils. Document de planification uniquement,
+  aucun code touché. Contenu : inventaire du protocole v1 et de ses défauts
+  (trois copies divergentes de `SerialProtocol.h` — IMU 6 vs 9 floats,
+  en-tête 8 octets sur ARM/x86 vs 5 attendus sur AVR —, absence de framing
+  et de CRC, Victron avec `std::string` non sérialisable, hub ATmega qui
+  copie `imuData` dans le paquet dashboard), capacités CAN de chaque nœud
+  (le kernel `bcmrpi` du Pi a déjà `CAN`/`MCP251X`/`SLCAN`/`VCAN` en
+  modules, l'ESP32-S3 a un contrôleur TWAI natif, l'ATmega2560 nécessite un
+  MCP2515), architecture cible « la trame CAN est l'unité commune, SLCAN est
+  le binding série » avec une interface `IDrzCan` dans drzengine, plan
+  d'adressage et catalogue des messages v2 (IDs, signaux, échelles,
+  périodes), source de vérité unique en DBC + C généré par `cantools`,
+  stratégie de simulation (`vcan0`, `canplayer`, pty `socat`), six phases
+  avec critères de sortie, risques, et douze décisions ouvertes à trancher.
+- **`tools/widget-bench`** — banc de mesure headless du système de widgets,
+  page par page et widget par widget.
+  - C'est un **second `main()` par-dessus les sources de l'app**, pas une
+    réimplémentation : son CMakeLists compile `src/vanassistant/*.cpp` et il
+    appelle `VanAssistantApp::Setup()`. Les pages, widgets et polices mesurés
+    sont donc ceux que l'app construit ; un harnais qui les aurait reconstruits
+    aurait dérivé et fini par mesurer autre chose.
+  - **Headless sans aucun artifice** : olcPixelGameEngine crée sa fenêtre dans
+    `Start()`, pas dans `Construct()`, et `DrzEngine_PGE::Setup()` n'appelle que
+    `Construct()`. Il suffit de donner à PGE un `olc::Sprite` à nous comme
+    cible de dessin. En pilotant `DrzEngine::Loop()` plutôt que
+    `DrzEngine::Start()`, il n'y a ni fenêtre, ni vsync, ni coût de
+    présentation dans les chiffres, et le delta de frame est choisi.
+  - **Balayage automatique des pages** : `DisplayPageManager::GoToPage(nom)`
+    existait déjà et les pages sont nommées, donc aucune interaction n'est
+    nécessaire — un seul lancement mesure les quatre.
+  - **Détail par widget** en une passe unique. Une première version mesurait la
+    frame puis refaisait une passe pour le détail ; sur la page menu les deux
+    divergeaient de 20 %, parce que les widgets s'animent et que la seconde
+    passe couvrait donc un autre segment de l'animation. Une seule passe fait
+    que le détail totalise la frame dont il provient.
+  - **Trois verrous de déterminisme**, tous dans l'outil, aucun dans l'app :
+    entrées inertes (`PageRoad::ReadInputs()` saute vers « menu » dès que
+    K1..K4 est pressée, ce qui déplacerait la page en pleine mesure) ; horloge
+    virtuelle installée par `DrzEngine::Set()` (les deux `TextAnimator`
+    pilotent leur état depuis `Now()`, une horloge murale) ; `std::srand` par
+    page.
+  - `--list`, `--page`, `--frames`, `--warmup`, `--dt`, `--seed`,
+    `--no-breakdown`, `--json`, `--compare`, `--dump`, `--verify`, `--label`.
+  - Écart run-à-run mesuré : ~2 % à 1000 frames. Les deltas se lisent **par
+    page** : les pages vont de 0,005 à 0,37 ms, donc une médiane agrégée masque
+    une page qui ralentit pendant qu'une autre accélère.
+- **Skill `vanassistant-widget-bench`** — porte le protocole de mesure des
+  widgets, le plancher de bruit, le profil de référence et la limite de
+  reproductibilité ci-dessous.
+- **`tools/common/bench_common.h`** — plomberie de mesure partagée entre
+  `gfx3d-bench` et `widget-bench` : statistiques, enregistrement et diff
+  d'image, lecture de baseline, plancher de bruit. `gfx3d-bench` y a été
+  basculé et passe de ~600 à 418 lignes ; vérifié identique après bascule
+  (`--verify` rapporte exactement les mêmes 3933 pixels d'écart, delta 1).
+
+### Connu
+- **La page assistant n'est pas reproductible.**
+  `Scout::InitializeRandomGenerator()` (`pages/assistant/Scout.h`) sème un
+  `std::default_random_engine` depuis `std::random_device`, une source
+  d'entropie que `std::srand` n'atteint pas ; le modèle en tire une gigue à
+  chaque frame. La page dessine donc autre chose à chaque lancement :
+  `widget-bench --verify` la signale toujours comme changée, et ses temps
+  bougent de quelques pour cent d'un run à l'autre. Les trois autres pages sont
+  bit-identiques d'un run à l'autre. Corriger demanderait de semer ce
+  générateur depuis `DrzEngine::Get()->GetRandomFloat()` — changement de
+  comportement de l'app, non appliqué.
+- **`park` et `assistant` déclarent zéro widget** : leurs widgets existent mais
+  ne passent pas par `AddWidget()`, donc `DisplayPageManager` ne les met à jour
+  ni ne les rend — leurs pages le font elles-mêmes dans `Render()`. Le détail
+  par widget est vide pour elles, et `isVisible` n'a aucun effet sur elles.
+- **`DisplayPage::GetWidgets()` retourne par valeur** : `DisplayPageManager`
+  l'appelle dans `Update()` et dans `Render()`, soit deux copies de vecteur par
+  frame juste pour itérer. Une référence const suffirait.
+
 - **`tools/gfx3d-bench`** — banc de mesure headless du pipeline 3D de
   drzengine, utilisable sans intervention pour chiffrer une optimisation.
   `obj-viewer` ne pouvait pas servir à ça : appli X11 interactive qui ne se
