@@ -152,7 +152,13 @@ private:
     }
   }
 
+  // Solid while typing; once the line is done it blinks, starting visible.
   void UpdateCursorBlink(uint32_t now) {
+    if (isTyping) {
+      cursorVisible = true;
+      lastCursorBlink = now;
+      return;
+    }
     if (now - lastCursorBlink >= static_cast<uint32_t>(cursorBlinkRate * 1000)) {
       cursorVisible = !cursorVisible;
       lastCursorBlink = now;
@@ -161,25 +167,16 @@ private:
 
   // (x, y) is the top-left of the line box the cursor belongs to
   void DrawCursor(int x, int y, const std::string& toDraw, Color color) {
-    //if (cursorVisible) {
-    //if (cursorVisible && (isTyping || (!isTyping && !textQueue.empty()))) {
-      //int cursorX = x + toDraw.length() * cursorWidth; // Use cursorWidth
-        
-      gfx->SetFont(fontname);
-      
-      auto textSize = gfx->GetTextBounds(toDraw,x,y);
+    if (!cursorVisible) return;
 
+    gfx->SetFont(fontname);
+    auto textSize = gfx->GetTextBounds(toDraw,x,y);
 
-      int cursorX = x + textSize.w+2;
-      //bottom of the cursor on the baseline
-      int cursorY = y + gfx->GetFontAscent() - cursorHeight;
+    int cursorX = x + textSize.w+2;
+    //bottom of the cursor on the baseline
+    int cursorY = y + gfx->GetFontAscent() - cursorHeight;
 
-      //if()
-
-      //std::cout << "cursorX: " << cursorX << " cursorY: " << cursorY << " cursorWidth: " << cursorWidth << " cursorHeight: " << cursorHeight << "toDraw" << toDraw << std::endl;
-
-      gfx->FillRect(cursorX, cursorY, cursorWidth, cursorHeight, color); // Draw the cursor using specified width and height
-    //}
+    gfx->FillRect(cursorX, cursorY, cursorWidth, cursorHeight, color);
   }
 
   std::vector<std::string> SplitTextIntoLines(const std::string& text) {

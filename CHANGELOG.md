@@ -125,6 +125,12 @@ d'environnement personnel (dotfiles, PATH…).
   (qui la lit en ligne 3).
 
 ### Modifié
+- **Le curseur de `VerticalTextAnimator` clignote.** Le mécanisme existait
+  (`cursorBlinkRate` = 0,2 s, `UpdateCursorBlink`) mais la garde
+  `if (cursorVisible)` de `DrawCursor` était commentée. Réactivée, avec le
+  comportement terminal : fixe pendant la frappe, clignotant pendant la pause
+  de fin de ligne, en repartant de « visible ». Vérifié au bench (horloge
+  virtuelle) : 12 frames allumé / 12 éteint à dt 16,667.
 - **Widgets de la page `road` allégés** — 0,274 → 0,179 ms par frame
   (−35 %, `widgetbench --frames 1000 --compare`, x86 -O2, 320x240). Tout est
   vérifié bit-identique avec `--verify` sur `road` (1200 frames, dont le
