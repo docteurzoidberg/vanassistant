@@ -22,6 +22,12 @@ d'environnement personnel (dotfiles, PATH…).
 
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
+---
+
+## 2026-09-12
+
+Sessions du 10 au 12 septembre 2026.
+
 ### Corrigé
 - **`DrawText` : `y` est désormais le haut du texte, plus la ligne de base.**
   Le rastériseur de `DrzGraphics` (`drzengine/src/DrzGraphics.cpp`) est un
