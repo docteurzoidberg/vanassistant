@@ -129,13 +129,19 @@ make
 Use `-DPLATFORM=PI_X11` instead for the X11 output on the same hardware.
 
 To push the binary to the Pi Zero W over ssh and restart it there, the build
-provides a `deploy` target (it expects an ssh host named `pizerodev`, and runs
-the app on `/dev/ttyAMA0` at 115200 bauds):
+provides a `deploy` target (it expects an ssh host named `pizerodev` and a
+`/opt/vanassistant` directory there):
 
 ```bash
 cd build.pifb
 make deploy
 ```
+
+Known limitations, not fixed yet: the target passes `/dev/ttyAMA0 115200` as
+positional arguments, which `main.cpp` ignores (it only reads
+`--serial <port> --bauds <n>`), so the deployed app runs without a serial
+port; and the `PI_X11` variant copies `vanassistant.pi_fb` instead of
+`vanassistant.pi_x11`.
 
 ## for the PI Zero on BUILDROOT with direct framebuffer output
 
@@ -193,8 +199,22 @@ cmake -S . -B build
 cmake --build build -j$(nproc)
 ```
 
-Binaries land back in `tools/`: `png2h`, `obj2h`, `font2h`, `serialgui`,
-`genproject`, `objviewer.linux_x11`.
+Binaries land back in `tools/` (gitignored): `png2h`, `obj2h`, `font2h`,
+`serialgui`, `genproject`, `objviewer.linux_x11`, `gfx3dbench`, `widgetbench`.
+
+The two benchmarks can also be configured on their own, which is what their
+skills do:
+
+```bash
+cmake -S tools/gfx3d-bench  -B tools/build.gfx3dbench  && cmake --build tools/build.gfx3dbench  -j$(nproc)
+cmake -S tools/widget-bench -B tools/build.widgetbench && cmake --build tools/build.widgetbench -j$(nproc)
+./tools/gfx3dbench models/J7_body.obj      # 3D pipeline, headless
+./tools/widgetbench --list                 # app pages and widgets, headless
+```
+
+`widgetbench --page <name> --dump <file>` records full frames of a page
+without opening a window — the only way to look at a page from a headless
+session.
 
 # Generate raw sprite headers for drzengine
 
@@ -202,15 +222,38 @@ Binaries land back in `tools/`: `png2h`, `obj2h`, `font2h`, `serialgui`,
 python3 tools/make_sprite_header.py filename.png output.h
 ```
 
+or, from the tools build above, `./tools/png2h input.png output.h`.
+
 # Generate new font headers for drzengine
 
-using fontconvert online: #TODO
-(using adafruit's gfx font format)
+Adafruit GFX font format, from a TTF, with the tools build above:
+
+```bash
+./tools/font2h police.ttf 12 32 126 output.h   # <font.ttf> <size_pt> <first_char> <last_char> [output.h]
+```
+
+Drop the header in `src/vanassistant/fonts/` and load it with
+`gfx->LoadFont("name", const_cast<font*>(&Name))` in `VanAssistantApp::Setup()`.
 
 # Tinker with sam lib locally
+
+SAM is not compiled into the app yet (its sources are commented out in
+`CMakeLists.txt`); the upstream copy can be tried on its own:
 
 ```bash
 cd samlibs/SAM-master
 make
 ./say Hello world
 ```
+
+# Documentation
+
+| File | What it is |
+| --- | --- |
+| `CLAUDE.md` | Working rules for coding agents (changelog, checkpoints, tools) |
+| `.github/prompts/vanassistant.prompt.md` | Full project context: architecture, serial protocol, Buildroot distribution, conventions, pitfalls |
+| `CHANGELOG.md` | What changed, per session, and why |
+| `docs/plan-migration-canbus.md` | Plan for replacing the J7 serial protocol with a CAN bus (planning only, no code yet) |
+| `docs/audio-pi.md` | Audio on the Pi Zero W: what SAM/miniaudio can do today, what the Buildroot image lacks, output hardware options |
+| `.claude/skills/*/SKILL.md` | Build matrix, Buildroot image, WASM server, 3D and widget benchmarks |
+| `/home/drzoid/dev/drzengine/{CLAUDE.md,README.md,docs/text-rendering.md}` | The engine: build, architecture, text-rendering contract (`DrawText` takes the top of the line box) |

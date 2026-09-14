@@ -22,6 +22,108 @@ d'environnement personnel (dotfiles, PATH…).
 
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
+### Ajouté
+- **`docs/audio-pi.md`** — état des lieux du TTS SAM + miniaudio sur le
+  Raspberry Pi Zero W, référencé depuis le prompt (§1, §4, §12, §13),
+  `CLAUDE.md` et le README. Contenu : ce qui existe dans le code (interface
+  `IDrzSam` seule, `PageAssistant` construit sans `IDrzSam`, deux copies
+  divergentes de SAM — `lib/sam` non compilé et la démo
+  `test_projects/test_samminiaudio` qui parle), l'historique git du sujet
+  (port juin 2024, implémentation perdue au refacto moteur d'août 2024,
+  démo du 2025-08-03), la chaîne audio cible et la marche à suivre.
+  Vérification du jour : SAM + miniaudio cross-compilés avec la toolchain
+  Buildroot et exécutés sous `qemu-arm-static` contre `output/target` —
+  synthèse OK (47 082 échantillons pour « Hello, I am your assistant »),
+  mais backend miniaudio `Null` faute de `libasound.so.2` dans le rootfs.
+  Le kernel a déjà `snd-bcm2835`, `snd-usb-audio` et l'I2S PCM5102A en
+  modules, aucun n'est chargé au boot, `config.txt` n'a pas
+  `dtparam=audio=on`, et le Zero W n'a pas de sortie physique (PWM
+  `audremap`, DAC I2S ou USB à choisir). Pièges relevés dans la lib :
+  état global non réentrant, `malloc(220 Ko)` jamais libéré à chaque
+  `SAMMain()`, `bufferpos` en 1/50 d'échantillon, `int debug` à fournir.
+- **`test_projects/test_samminiaudio/main.cpp`** réécrit en banc d'essai
+  « `Say()` bloque-t-il la boucle de rendu ? » : balle qui rebondit et
+  spinner en continu, graphe du temps de frame (1 colonne par frame, ligne
+  rouge à 33 ms), compteur de frames > 40 ms, chrono autour de `Say()`,
+  mâchoire pilotée par la lecture audio réelle (`pos` vs
+  `GetBufferLength()/50`), touches ESPACE/1/2/3 pour quatre longueurs de
+  phrase, `--auto [s]` pour dérouler sans clavier et `--dump f.ppm` pour
+  enregistrer une frame. Mesure sur le desktop (WSLg, backend PulseAudio) :
+  la synthèse est synchrone mais coûte 0,3 à 1,1 ms selon la longueur du
+  texte, la lecture est dans un thread — 0 frame > 40 ms sur 7 000 frames.
+  À refaire sur le Pi Zero W (ARM11, sans FPU vectorielle) avant de conclure.
+- **`CLAUDE.md`** à la racine — il n'y en avait pas : Claude Code ne charge
+  pas `.github/prompts/*.prompt.md` (format Copilot), donc le contexte projet
+  n'était atteint que via les skills, et les règles de travail convenues
+  (changelog sous `[Non publié]`, tag `checkpoint` dans les deux dépôts avant
+  un lot de modifs, plan CAN sans code tant que la spec n'est pas gelée,
+  `widgetbench --dump` pour regarder une page sans X11) ne vivaient que dans
+  la mémoire privée de l'agent. Le fichier porte ces règles, le renvoi au
+  prompt et aux skills, le contrat `DrawText` (haut de ligne) et l'état réel
+  du code (TTS non câblé, série partiellement décodée, `S01a_vanassistant`
+  sans `--serial`, page `settings` inexistante, bugs des cibles `deploy`).
+
+### Modifié
+- **Documentation et prompts réalignés sur le code** (audit du 2026-09-14,
+  doc seulement — les bugs de code relevés ne sont pas corrigés) :
+  - `.github/prompts/vanassistant.prompt.md` : §1 le TTS SAM est « prévu,
+    pas câblé » (`lib/sam` non compilé) ; §4 arborescence avec `CLAUDE.md`,
+    `CHANGELOG.md`, `docs/`, `.claude/`, `tools/make_sprite_header.py` ; §5
+    `DisplayPage` tel qu'il est (`Activate` pure, `AddWidget`/`GetWidgets`,
+    dans `DisplayPageManager.h`), navigation réelle (K1..K4 → menu,
+    `BACK_TIMER`, `GoToPage("settings")` vers une page inexistante) ; §6
+    état réel du décodage série (`ReadSerial()` ne dispatche pas les Victron,
+    handlers vides, pas de framing/CRC, renvoi au plan CAN) ; §7 contrat
+    `DrawText` = haut de ligne + `GetFontAscent()`, J7 = caisse + 4 roues,
+    `Model::color`, `Load()` jamais depuis un constructeur ; §9 WASM via
+    `emcmake` sans toolchain file (contredisait le README et
+    `va_build_all.sh`) ; §12 `find_package(PNG)` seulement sur 4 plateformes,
+    variable morte `FBGRAPHICS_LIB_DIR`, bugs des cibles `deploy` (args
+    positionnels, `PI_X11` copie `pi_fb`) ; §13 `S01a_vanassistant` lance
+    l'app sans `--serial`, aucun getty ni console sur l'UART ; §14 les
+    firmwares ont des copies divergentes du protocole (renvoi plan CAN
+    §1.3) ; §15 table des outils avec `gfx3d-bench`, `widget-bench`,
+    `common/`, `make_sprite_header.py` retrouvé dans `tools/` ; §16 vrais
+    usages de `font2h` (`<ttf> <pt> <first> <last>`) et `png2h`, `AddWidget`
+    dans `Load()`, re-configurer cmake après un nouveau `.cpp` ; §17 six
+    interdits de plus (offsets `DrawText`, painter's algorithm, pages
+    recréées dans widget-bench, code CAN, gains < 3 %).
+  - `README.md` : `make deploy` ne configure pas le port série (args
+    positionnels ignorés par `main.cpp`) et `PI_X11` copie le mauvais
+    binaire ; binaires `gfx3dbench`/`widgetbench` dans la liste des outils,
+    configure autonome des deux bancs, `--dump` pour voir une page sans
+    fenêtre ; usage réel de `font2h` à la place du « #TODO » ; SAM non
+    compilé ; nouvelle section *Documentation* qui recense `CLAUDE.md`, le
+    prompt, le changelog, le plan CAN, les skills et les docs drzengine.
+  - Skills : `vanassistant-widget-bench` — étape de configure manquante
+    (`cmake -S tools/widget-bench -B tools/build.widgetbench`), options
+    `--width/--height`/`--label`, section « Regarder une page sans X11 »
+    (format `ImageRecord`, conversion PNG en pur Python, « BACK IN n » sur
+    les premières frames de `menu`) ; `vanassistant-gfx3d-bench` — options
+    `--dump`/`--verify`/`--direct`, profil de référence périmé (0,36 ms du
+    2026-09-10) remplacé par l'historique 0,318 → 0,227 → 0,211 ms avec la
+    décomposition géométrie/fill du changelog drzengine ;
+    `vanassistant-build-all` et `vanassistant-buildroot` — numéros de ligne
+    du `CMakeLists.txt` faux remplacés par les noms de blocs, et pour
+    buildroot la vérification « le port série reçoit bien » retirée puisque
+    l'app n'ouvre pas l'UART en production.
+  - `.github/prompts/testprompt.prompt.md` marqué obsolète (cite `lib/fb` et
+    `wasm/serve.py`, ignore les bancs, les skills et le plan CAN).
+  - `drzengine/CLAUDE.md` (dépôt drzengine, hors changelog là-bas par
+    règle) : README « tmp-refacto » et « pending diff » / `IDrzSam` « in the
+    working tree » retirés, `GetPixelBuffer()` documenté dans l'architecture,
+    baseline perf périmée remplacée par le même historique, état 0.1.0 et
+    renvoi au plan CAN.
+- Page menu : le compte à rebours `BACK IN n` est centré horizontalement
+  (`src/vanassistant/PageMenu.cpp`), via `GetTextBounds` comme les autres
+  widgets, au lieu d'être collé en haut à gauche.
+- Page menu : les vitres du J7 3D (pare-brise, lunette arrière, deux vitres
+  de portière) sont en gris très foncé (`J7BodyModel::WINDOW_COLOR`,
+  `src/vanassistant/pages/menu/models/J7Model.h`). `models/J7_body.obj` n'a
+  ni matériaux ni groupes : les vitres sont des coques séparées du reste de
+  la carrosserie, repérées par leur boîte englobante dans le repère du corps
+  (même principe que la jante des roues). 344 triangles sur 1456.
+
 ---
 
 ## 2026-09-12

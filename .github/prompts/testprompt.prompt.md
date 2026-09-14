@@ -1,6 +1,12 @@
 ---
 mode: ask
 ---
+> **Obsolète (2026-09-14).** Prompt générique d'août 2025, conservé pour
+> mémoire : il cite `lib/fb` (n'existe plus, le framebuffer vient de
+> drzengine) et `wasm/serve.py` (c'est `wasm/wasmserve.py`), et ignore les
+> bancs de mesure, les skills et le plan CAN. Utiliser
+> `vanassistant.prompt.md` et `CLAUDE.md` à la place.
+
 Project / Codebase Context
 
 VanAssistant is a multi‑platform C++ application built on top of a custom engine layer (DrzEngine) that can target several platforms (LINUX_X11, LINUX_FB, PI_X11, PI_FB, BUILDROOT, WASM, WIN). Depending on PLATFORM a backend is selected (PGE or PGEFB) and appropriate platform libraries are linked (OpenGL + X11 + PNG + Threads for X11; framebuffer + minimal libs for FB variants; Emscripten flags for WASM; Win32/GDI+ for Windows). The repo also embeds a set of developer utilities under tools/ (asset converters, obj viewer, font/png/sprite headers generators, serial GUI) and a project template (test_projects/template_drzengineproject) now accompanied by a C++ project-generator utility (tools/project-generator) that instantiates new standalone DrzEngine-based projects from that template.

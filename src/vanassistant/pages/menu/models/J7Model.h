@@ -1237,9 +1237,41 @@ public:
   };
   //clang-format on
 
+  // Glass under full light; the rest of the body keeps the model's WHITE.
+  inline static const Color WINDOW_COLOR = VERY_DARK_GREY;
+
+  // The windows are their own shells inside models/J7_body.obj (the export
+  // holds every shell twice, coincident), so they are picked out by their
+  // bounding boxes in the body's frame: +y down, front towards -z. Windscreen,
+  // rear window and the two door windows: 344 of the 1456 triangles.
+  struct Box {
+    float x0, x1, y0, y1, z0, z1;
+    bool Contains(const vec3d &p) const {
+      return x0 <= p.x && p.x <= x1 && y0 <= p.y && p.y <= y1 && z0 <= p.z &&
+             p.z <= z1;
+    }
+  };
+  static constexpr Box WINDOW_BOXES[] = {
+      {-0.49f, 0.49f, -0.47f, -0.06f, -1.61f, -1.30f}, // windscreen
+      {-0.40f, 0.40f, -0.45f, -0.04f, 1.27f, 1.36f},   // rear window
+      {0.49f, 0.62f, -0.48f, 0.00f, -1.40f, -0.82f},   // right door
+      {-0.62f, -0.49f, -0.48f, 0.00f, -1.40f, -0.82f}, // left door
+  };
+
   J7BodyModel() : Model(&verts, &faces) {
     // Load model
     SetupModel();
+    for (auto &tri : tris) {
+      for (const Box &box : WINDOW_BOXES) {
+        bool window = true;
+        for (const vec3d *p : tri.p)
+          window = window && box.Contains(*p);
+        if (window) {
+          tri.color = WINDOW_COLOR;
+          break;
+        }
+      }
+    }
   }
   void Update(float elapsedTime) override {
     // Update model

@@ -146,8 +146,14 @@ Booter le Pi et vérifier via UART (`/dev/ttyAMA0`, 115200 bauds) :
 picocom /dev/ttyUSB0 -b 115200
 ```
 - Voir "Launching vanassistant..." → l'init a bien exécuté `S01a_vanassistant`
-- Ping des paquets J7 en console → le port série reçoit bien
+  (ce message part sur la console, `tty3` d'après `cmdline.txt` — pas sur
+  l'UART tant qu'aucun getty n'y est configuré)
 - `Ctrl+A Ctrl+X` pour quitter picocom
+
+État actuel à ne pas oublier : `S01a_vanassistant` lance
+`/opt/vanassistant/vanassistant` **sans `--serial /dev/ttyAMA0`**, donc l'app
+n'ouvre pas le port série en production. `enable_uart=1` +
+`dtoverlay=disable-bt` libèrent bien l'UART, mais rien ne le lit encore.
 
 En cas de crash, réactiver un getty pour shell interactif :
 ```bash
@@ -159,7 +165,9 @@ En cas de crash, réactiver un getty pour shell interactif :
 ## Références
 
 - Prompt projet : `.github/prompts/vanassistant.prompt.md` §13 (Distribution Buildroot embarquée)
-- CMake VanAssistant : `CMakeLists.txt` (cible BUILDROOT L193-227)
+- CMake VanAssistant : `CMakeLists.txt` — bloc `elseif(${PLATFORM} STREQUAL "BUILDROOT")`
+  (~L203–237 : sysroot, PNG) et cibles `image` / copie overlay en fin de fichier (~L357–379)
+- Règles de travail (changelog, checkpoint) : `CLAUDE.md` à la racine
 - Board dir : `~/sdk/buildroot/board/vanassistant-rpi0w/`
 - Overlay : `~/sdk/buildroot/vanassistant_overlay/`
 - Kernel : `~/sdk/rpi-zero/README.md`

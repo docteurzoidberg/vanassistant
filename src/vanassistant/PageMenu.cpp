@@ -84,9 +84,10 @@ void PageMenu::Update(float elapsedTime) {
 void PageMenu::Render() {
   if(timerActive) {
     gfx->SetFont("solidmono8");
-    //TODO: align text bottom center
-    gfx->DrawText("BACK IN " + std::to_string(backTimer), 0, 0, WHITE);
-    
+    std::string text = "BACK IN " + std::to_string(backTimer);
+    //centre the ink horizontally; textBounds.x is the ink inset from the pen position
+    rect textBounds = gfx->GetTextBounds(text, 0, 0);
+    gfx->DrawText(text, (gfx->GetScreenWidth() - textBounds.w) / 2 - textBounds.x, 0, WHITE);
   }
 }
 

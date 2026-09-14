@@ -71,6 +71,8 @@ une victoire.
 | `--flags a,b,c` | `wire,flat,textured,depth,lights,cull_cw,cull_ccw` |
 | `--json FILE` | Écrit le résultat |
 | `--compare FILE` | Compare à une baseline |
+| `--dump FILE` / `--verify FILE` | Enregistre / rejoue l'image (hash par frame + 8 frames complètes) — une optimisation qui change le rendu est une régression |
+| `--direct` | Le rastériseur écrit via `GetPixelBuffer()` au lieu de `DrawPixel` par pixel — chiffre le coût de l'appel virtuel |
 | `--label NAME` | Nomme le run |
 
 La charge est déterministe : un tour complet réparti sur `--frames`, donc deux
@@ -78,16 +80,26 @@ runs de mêmes arguments soumettent exactement la même géométrie. Le vérifie
 en cas de doute — les lignes `triangles` et `pixels` doivent être identiques
 au dixième près entre deux runs.
 
-## Profil de référence (2026-09-10, x86_64, -O2, J7 1456 triangles)
+## Profil de référence (x86_64, -O2, J7 1456 triangles, 320x240)
 
-À retenir avant d'optimiser quoi que ce soit :
+Deux optimisations moteur ont suivi la première baseline ; **refaire une
+baseline avant de mesurer quoi que ce soit** plutôt que de comparer à ces
+chiffres :
 
-- **320x240 : médiane 0,36 ms, ~2600 FPS, 9578 px/frame.**
-- Décomposition mesurée par balayage 160x120 → 800x600 :
-  **~0,22 ms de géométrie fixe** (transformation, culling, clipping) et
-  **~0,019 µs/pixel** de remplissage. À 320x240 le pipeline est donc à
-  **~55 % géométrie / 45 % fill** — optimiser le seul rastériseur ne peut pas
-  gagner plus de la moitié du temps de frame.
+| Date | État | Frame (moyenne) | Géométrie / fill |
+| --- | --- | --- | --- |
+| 2026-09-10 | première mesure | 0,318 ms (~3150 FPS, 9578 px/frame) | 0,159 ms + ~13,7 ns/px |
+| 2026-09-11 | drzengine `a85e0ef` (clipper, culling, spans plats…), −28,6 % | 0,227 ms (~4400 FPS) | 0,097 ms + ~12,2 ns/px |
+| 2026-09-12 | `GetPixelBuffer()` implémenté dans `DrzEngine_PGE` (`5d25b9b`), mesuré avec `--direct` | 0,211 ms | — |
+
+Décomposition par balayage de résolution (160x120 → 800x600) : l'étage
+par triangle (transformation, culling, clipping) et le remplissage par pixel
+pèsent à peu près autant à 320x240 — **optimiser le seul rastériseur ne peut
+pas gagner plus de la moitié du temps de frame**. Détail de chaque
+optimisation dans le `CHANGELOG.md` de drzengine, section *Performance*.
+
+Ce que la première session a aussi établi :
+
 - L'éclairage est gratuit (0,293 vs 0,297 ms sans, dans le bruit) : ne pas
   perdre de temps à l'optimiser.
 - Retirer `cull_cw` fait passer la frame de 0,293 à 0,703 ms pour seulement
@@ -110,4 +122,11 @@ vérifier.
 Le code mesuré vit dans **`/home/drzoid/dev/drzengine`** (`src/gfx3d.cpp`,
 `include/gfx3d.h`), un dépôt git distinct avec son propre `CHANGELOG.md`.
 Toute optimisation s'y documente, pas dans celui de vanassistant. Voir la
-section *Performance* de `drzengine/CLAUDE.md`.
+section *Performance* de `drzengine/CLAUDE.md`. Avant un lot de modifs
+moteur : commit + tag `checkpoint` dans les deux dépôts (règle dans
+`CLAUDE.md` de vanassistant).
+
+Dans l'app, le pipeline est consommé via `SceneWidget`
+(`src/vanassistant/pages/common/widgets/SceneWidget.h`) ; pour mesurer
+l'effet d'une optimisation *sur les pages* (menu = 96 % de 3D), c'est la
+skill `vanassistant-widget-bench` qui donne le chiffre final.

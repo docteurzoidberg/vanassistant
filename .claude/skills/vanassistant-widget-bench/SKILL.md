@@ -30,13 +30,16 @@ Pas de fenêtre, pas de vsync, pas de coût de présentation dans les chiffres.
 
 ## Build
 
-```
-cd tools/build.widgetbench && cmake --build . -j8
+```bash
+cmake -S tools/widget-bench -B tools/build.widgetbench     # une fois
+cmake --build tools/build.widgetbench -j$(nproc)            # -> tools/widgetbench
 ```
 
-Le binaire sort dans `tools/widgetbench` (chemin canonique). Toujours
-reconstruire avant de mesurer : un binaire périmé a déjà fait conclure de
-travers deux fois sur ce projet.
+Le binaire sort dans `tools/widgetbench` (chemin canonique, gitignoré). Il
+compile drzengine et `src/vanassistant/*.cpp` : **toujours reconstruire avant
+de mesurer**, après une modif de l'app *ou* du moteur — un binaire périmé a
+déjà fait conclure de travers deux fois sur ce projet. Headless, tourne sans
+`DISPLAY`.
 
 ## Le protocole
 
@@ -59,6 +62,29 @@ Pour prouver que le rendu n'a pas changé, enregistrer et rejouer :
 
 Sortie non nulle si l'image a bougé. Un delta de canal ≤ 1 est de l'arrondi
 flottant ; au-delà, l'image a réellement changé.
+
+### Regarder une page sans X11
+
+`--dump` enregistre un hash FNV-1a par frame mesurée **plus 8 frames
+complètes** réparties sur le run. C'est le seul moyen de *voir* une page
+depuis une session headless :
+
+```bash
+./widgetbench --page menu --frames 64 --warmup 10 --dump /tmp/menu.img
+```
+
+Format `ImageRecord` (`tools/common/bench_common.h`) : magic 8 octets
+(`G3DIMG\x01\x00`), puis `w, h, frames, n` en int32 LE, `frames` hashes
+u64, `n` index de frame int32, puis `n` frames de `w*h` pixels RGBA u32.
+Convertir en PNG avec un petit writer en pur Python (zlib + struct — PIL
+n'est pas installé) puis lire les images. Pour comparer avant/après sur
+`menu`, un profil de lignes/colonnes avec un seuil (≥ 5 pixels blancs)
+ignore les étoiles du Starfield.
+
+À savoir : sur `menu`, le `GoToPage` du bench arrive avec `currentPage ==
+menu`, donc `Activate(lastPage != nullptr)` démarre le timer et « BACK IN n »
+est visible sur les premières frames ; `assistant` ne commence à taper du
+texte qu'après ~300 frames à dt 16,667.
 
 ## Plancher de bruit
 
@@ -102,13 +128,15 @@ Trois choses, toutes dans l'outil, aucune dans l'app :
 | --- | --- |
 | `--page NAME` | une seule page (`menu`, `road`, `park`, `assistant`) |
 | `--list` | pages, widgets, tailles et positions, puis sortie |
+| `--width N --height N` | taille d'écran (défaut 320x240, celle de l'app) |
 | `--frames N` | frames mesurées par page (défaut 1000) |
 | `--warmup N` | frames non mesurées par page (défaut 100) |
 | `--dt MS` | delta de frame fixe (défaut 16.667) |
 | `--seed N` | graine de `std::rand` (défaut 1) |
 | `--no-breakdown` | saute le détail par widget |
 | `--json` / `--compare` | écrire / rejouer une baseline |
-| `--dump` / `--verify` | enregistrer / vérifier l'image |
+| `--dump` / `--verify` | enregistrer / vérifier l'image (hashes + 8 frames complètes) |
+| `--label NAME` | nomme le run dans la sortie |
 
 ## Profil de référence (2026-09-12, x86_64, -O2, 320x240, dt 16.667)
 
@@ -119,7 +147,7 @@ qui donne au rastériseur 3D un chemin sans appel virtuel par pixel.
 
 | Page | Frame | Avant | Poste dominant |
 | --- | --- | --- | --- |
-| `menu` | 0,280 ms | 0,306 | `WidgetJ7Scene3d` — **~96 %** |
+| `menu` | 0,280 ms | 0,306 | `WidgetJ7Scene3d` — **~96 %** (caisse 1456 tris + 4 roues de 164 ; 0,305 ms mesuré roues comprises) |
 | `road` | 0,179 ms | 0,274 | `RoadWidget` 96 µs (55 %), `DistanceWidget` 29 µs (16 %) |
 | `park` | 0,005 ms | 0,005 | vide |
 | `assistant` | 0,110 ms | 0,162 | tout dans `page->Render()` |

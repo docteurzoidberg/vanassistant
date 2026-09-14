@@ -11,9 +11,15 @@ description: Contexte complet pour travailler sur le projet VanAssistant (applic
 VanAssistant est une application embarquée d'assistance pour un van aménagé.
 Elle affiche plusieurs pages (menu, road/dashboard, assistant animé, park) sur
 un petit écran (résolution native 320×240), reçoit des données via port série
-(dashboard du van, IMU, capteurs Victron) et peut vocaliser du texte via SAM
-(TTS). Cible principale : un Raspberry Pi Zero (framebuffer direct) ou
-Buildroot minimal. Cibles secondaires : desktop Linux (X11), Windows, WebAssembly.
+(dashboard du van, IMU, capteurs Victron) et doit à terme vocaliser du texte
+via SAM (TTS — **prévu, pas câblé** : `lib/sam` n'est pas compilé, voir §12
+et `docs/audio-pi.md` pour l'état des lieux audio sur le Pi).
+Cible principale : un Raspberry Pi Zero (framebuffer direct) ou Buildroot
+minimal. Cibles secondaires : desktop Linux (X11), Windows, WebAssembly.
+
+Ce prompt est le contexte complet du projet. Les règles de travail (changelog,
+checkpoint git, plan CAN, outils de vérification) sont dans `CLAUDE.md` à la
+racine, qui renvoie ici.
 
 ## 2. Architecture générale
 
@@ -67,8 +73,13 @@ Sur WASM la sortie est `vanassistant.html`.
 
 ```
 /home/drzoid/dev/vanassistant/
+├── CLAUDE.md                   # Règles de travail pour les agents (renvoie ici)
 ├── CMakeLists.txt              # Configuration unique multi-plateforme
 ├── README.md                   # Instructions de build par plateforme
+├── CHANGELOG.md                # Journal des modifs, par session (règle dans CLAUDE.md)
+├── docs/
+│   ├── audio-pi.md             # Audio sur le Pi Zero W : SAM + miniaudio, chaîne ALSA, sortie physique
+│   └── plan-migration-canbus.md  # Plan « VA-Bus v2 » (série → CAN), planification seule
 ├── src/
 │   ├── main.cpp                # Point d'entrée (setup engine + app + serial CLI)
 │   └── vanassistant/
@@ -107,35 +118,58 @@ Sur WASM la sortie est `vanassistant.html`.
 │   ├── obj-viewer/                   # Visualiseur OBJ (X11, contrôle visuel)
 │   ├── gfx3d-bench/                  # Bench headless du pipeline 3D (perfs)
 │   ├── widget-bench/                 # Bench headless des widgets/pages (perfs)
-│   ├── common/                       # Plomberie partagée des bancs de mesure
+│   ├── common/                       # Plomberie partagée des bancs de mesure (bench_common.h)
 │   ├── serial-gui/                   # GUI diagnostic série
-│   └── project-generator/            # Générateur de projets DrzEngine
+│   ├── project-generator/            # Générateur de projets DrzEngine
+│   └── make_sprite_header.py         # PNG → header sprite raw (Python, sans CMake)
 ├── test_projects/                    # Projets de test isolés (PGE, gfx3d, widgets…)
-├── wasm/                             # Shell HTML + serveur Python pour WASM
+├── wasm/                             # Shell HTML + wasmserve.py (serveur COOP/COEP)
 ├── build.buildroot/  build.pifb/     # Répertoires de build (non versionnés)
-└── .github/prompts/                  # Prompts pour agents IA
+├── .claude/
+│   ├── skills/                       # build-all, buildroot, wasm-serve, gfx3d-bench, widget-bench
+│   └── scripts/                      # Wrappers appelés par les skills + toolchains/mingw64.cmake
+└── .github/prompts/                  # Ce prompt
 ```
 
 ## 5. Cycle de vie d'une page (DisplayPage)
 
-Chaque page hérite de `DisplayPage` (défini dans DrzEngine) et implémente :
+Chaque page hérite de `DisplayPage` (déclaré dans
+`drzengine/include/DisplayPageManager.h` — il n'y a pas de `DisplayPage.h`)
+et implémente ses cinq méthodes, toutes pures :
 
 ```cpp
 class DisplayPage {
 public:
-  virtual void Load() = 0;                  // Chargement initial (une fois)
-  virtual void Activate(DisplayPage* last); // À l'entrée sur la page
-  virtual void ReadInputs() = 0;            // Lecture inputs à chaque frame
-  virtual void Update(float dt) = 0;        // Mise à jour logique
-  virtual void Render() = 0;                // Rendu graphique
+  DisplayPage(std::string name);
+  std::string name;
+  bool isVisible = true;
+  virtual void Load() = 0;                       // Une fois, via DisplayPageManager::Load()
+  virtual void Activate(DisplayPage* last) = 0;  // À l'entrée ; last = page quittée (peut être la même)
+  virtual void ReadInputs() = 0;                 // Chaque frame
+  virtual void Update(float dt) = 0;             // Chaque frame
+  virtual void Render() = 0;                     // Chaque frame
+  void AddWidget(Widget* w);                     // Widgets que DisplayPageManager met à jour et rend
+  std::vector<Widget*> GetWidgets();
 };
 ```
 
-Routage : `DisplayPageManager::GoToPage("menu")` ou pointeur. `Back()` revient
-à la précédente. Les pages sont ajoutées dans `VanAssistantApp::Setup()`.
+Routage : `DisplayPageManager::GoToPage("menu")` ou par pointeur ; un nom
+inconnu logue « Page not found » et ne fait rien. `Back()` revient à la
+précédente. `DisplayPageManager::Load()` appelle `Load()` de chaque page et
+de chaque widget enregistré, puis prend la **première page ajoutée** comme
+courante sans l'activer ; `Activate(last)` reçoit la page quittée, qui n'est
+`nullptr` que si aucune page n'était courante — jamais dans l'app. Les pages
+sont ajoutées dans `VanAssistantApp::Setup()` et s'appellent `menu`, `road`,
+`park`, `assistant`.
 
-Actuellement la page par défaut à l'ouverture est `roadPage` (voir
-`VanAssistantApp::Setup`, ligne 77).
+Navigation actuelle : la page par défaut à l'ouverture est `roadPage`
+(`VanAssistantApp::Setup`). Depuis `road` ou `assistant`, n'importe quelle
+touche K1..K4 renvoie au menu. Le menu revient tout seul à la page précédente
+après `BACK_TIMER` (5 s, compte à rebours « BACK IN n » affiché en haut). Son
+4ᵉ item appelle `GoToPage("settings")`, page qui **n'existe pas**.
+
+Seules `menu` et `road` passent leurs widgets par `AddWidget()` ; `park` et
+`assistant` les rendent eux-mêmes (voir §7bis).
 
 ## 6. Protocole série (SerialProtocol.h)
 
@@ -150,11 +184,29 @@ Types de paquets (`J7PacketType`) :
 - `VICTRON_SMART_SHUNT` — timeToGo, batt V, aux V, batt A, consumedAh, state, alarm.
 - `VICTRON_ORION` — chargeur DC-DC (état, tensions in/out, erreurs texte).
 
-Le récepteur est `VanAssistantApp` (implémente `ISerialProtocolReceiver`). Les
-handlers sont actuellement `//TODO` : à câbler vers les pages concernées
-(dashboard → PageRoad, IMU → animation Scout, TTS → PageAssistant::Say).
+Le récepteur est `VanAssistantApp` (implémente `ISerialProtocolReceiver`).
+État réel du décodage :
 
-Le port série est passé en CLI : `--serial /dev/ttyAMA0 --bauds 115200`.
+- `SerialProtocol::ReadSerial()` ne dispatche que `J7_IMU`, `J7_SAY_TEXT` et
+  `J7_DASHBOARD`. Les deux types Victron ont un struct et une méthode
+  `Process…` mais **aucun `case`** — et leurs `std::string` ne sont pas
+  sérialisables par `memcpy`. Jamais fonctionnels.
+- Les cinq handlers de `VanAssistantApp` sont `//TODO` : à câbler vers les
+  pages (dashboard → PageRoad, IMU → animation Scout, TTS →
+  `PageAssistant::Say`, qui aujourd'hui ne fait que `QueueText` sur
+  l'animateur de texte).
+- Pas de framing ni de CRC : un `read()` est supposé rendre un paquet entier.
+- Les firmwares `embedded/` ont **leur propre copie** du protocole, divergente
+  de celle-ci (voir §14).
+
+Ce protocole v1 est en cours de remplacement par un bus CAN (« VA-Bus v2 »),
+planifié dans `docs/plan-migration-canbus.md`. **Aucun code sur ce sujet tant
+que la spec n'est pas gelée** — voir `CLAUDE.md`.
+
+Le port série est passé en CLI : `--serial /dev/ttyAMA0 --bauds 115200`. Sans
+`--serial`, `DrzSerial` est mis à `nullptr` et rien n'est lu — c'est le cas du
+launcher Buildroot `S01a_vanassistant` aujourd'hui (§13.2). Les arguments
+positionnels ne sont pas acceptés (§12, cibles `deploy`).
 
 ## 7. Système graphique
 
@@ -163,8 +215,17 @@ Le port série est passé en CLI : `--serial /dev/ttyAMA0 --bauds 115200`.
 - Palette : couleurs prédéfinies dans `drz::graphics` (`BLACK`, `WHITE`,
   `RED`, `GREEN`, `CYAN`, `MAGENTA`, `DARK_*`, `VERY_DARK_*`, `BLANK`…).
 - Fonts : format Adafruit GFX (`struct font { bitmap, glyph, first, last, yAdvance }`),
-  chargées via `gfx->LoadFont("nom", &Xxx7b)`. Fonts disponibles :
-  `solidmono4/6/8`, `b612mono6`, `sevenseg30`, et d'autres dans `src/vanassistant/fonts/`.
+  chargées via `gfx->LoadFont("nom", &Xxx7b)`. Fonts chargées par l'app :
+  `solidmono4/6/8`, `b612mono6`, `sevenseg30` ; d'autres headers existent dans
+  `src/vanassistant/fonts/` sans être chargés.
+- **Texte : `DrawText(text, x, y, color)` prend le coin haut-gauche de la
+  boîte de ligne, pas la baseline** (depuis 2026-09-12, changement breaking
+  côté drzengine). `GetTextBounds` renvoie l'encre relative à ce même point ;
+  `GetFontAscent()` donne le nombre de lignes au-dessus de la baseline (13 pour
+  `solidmono8`) pour y caler un curseur ou un soulignement. Recettes (centrer,
+  caler à droite, coller en haut) dans `drzengine/docs/text-rendering.md`. Ne
+  jamais compenser avec `+ bounds.h`, `+ 60` ou un offset à la main : c'est
+  l'ancien contrat, retiré de tous les appelants.
 - Sprites : soit convertis en headers C via `tools/png-to-header`, soit chargés
   depuis `Sprite(w, h, data*)`.
 - 3D : modèles OBJ convertis via `tools/object-to-header` → header C, chargés
@@ -175,7 +236,17 @@ Le port série est passé en CLI : `--serial /dev/ttyAMA0 --bauds 115200`.
     `SceneWidget` (`pages/common/widgets/SceneWidget.h`) n'est plus qu'un
     adaptateur — il résout les triangles une fois dans `AddModel()` puis
     délègue. Ses deux consommateurs sont `WidgetJ7Scene3d` (menu) et
-    `WidgetScoutScene3d` (assistant).
+    `WidgetScoutScene3d` (assistant). `WidgetJ7Scene3d::Load()` fait
+    `Clear()` d'abord parce que `DisplayPageManager::Load()` rappelle
+    `Load()` sur chaque widget — ne jamais appeler `Load()` depuis un
+    constructeur de widget (la caisse a été dessinée deux fois à cause de ça).
+  - Le J7 du menu est `J7BodyModel` (`models/J7_body.obj`, 1456 triangles,
+    vitres repérées par boîte englobante et recolorées) plus quatre instances
+    de `J7WheelModel` (`models/J7_wheel.obj`, 164 triangles, pneu sombre /
+    jante claire), placées et animées par `J7::Update()` (`pages/menu/J7.h`).
+    La couleur de base d'un modèle vient de `drz::Model::color`, recolorable
+    triangle par triangle après `SetupModel()`. Les `.blend` sources sont
+    dans `gfx/`.
   - Jusqu'au 2026-09-10 `SceneWidget` rastérisait lui-même en painter's
     algorithm sans depth buffer, ce qui rendait ~3 % des pixels du J7 faux et
     scintillants. Ne pas réintroduire ce chemin.
@@ -238,10 +309,12 @@ mkdir build.x11 && cd build.x11
 cmake .. -DPLATFORM=LINUX_X11 && make
 ./vanassistant.linux_x11 --serial /dev/ttyUSB0 --bauds 115200   # série optionnelle
 
-# WASM
+# WASM — emcmake injecte la toolchain lui-même, pas de -DCMAKE_TOOLCHAIN_FILE
+source ~/sdk/emsdk/emsdk_env.sh
 mkdir build.wasm && cd build.wasm
-cmake .. -DPLATFORM=WASM -DCMAKE_TOOLCHAIN_FILE=$EMSDK/…/emscripten.cmake && make
-python3 ../wasm/wasmserve.py   # puis http://localhost:8000/build.wasm/vanassistant.html
+emcmake cmake .. -DPLATFORM=WASM && make
+cd .. && python3 wasm/wasmserve.py   # puis http://localhost:8000/build.wasm/vanassistant.html
+# (ou .claude/scripts/va_wasm_serve.sh start, qui sert build.wasm/ → /vanassistant.html)
 
 # Pi Zero framebuffer (cross-compile)
 mkdir build.pifb && cd build.pifb
@@ -291,9 +364,22 @@ Buildroot : arbre déjà buildé au moins une fois pour disposer du toolchainfil
   `/home/drzoid/sdk/buildroot/vanassistant_overlay/opt/vanassistant/` — chemin
   codé en dur (`BUILDROOT_COPY_DEST_DIR`).
 - Les cibles `deploy` (Pi X11/FB) supposent un host SSH nommé `pizerodev` avec
-  binaire installé dans `/opt/vanassistant`.
-- Le résolveur `find_package(PNG)` est nécessaire sur toutes les plateformes
-  sauf `LINUX_FB` (allégé).
+  binaire installé dans `/opt/vanassistant`. **Bugs connus, non corrigés** :
+  elles passent le port série en positionnel (`/dev/ttyAMA0 115200`) alors
+  que `main.cpp` n'accepte que `--serial` / `--bauds`, et la cible `PI_X11`
+  copie `vanassistant.pi_fb` au lieu de `.pi_x11`.
+- `find_package(PNG)` n'est appelé que dans les blocs `LINUX_X11`, `PI_X11`,
+  `PI_FB` et `BUILDROOT` (`WASM` passe par `-sUSE_LIBPNG=1` ; `WIN` et
+  `LINUX_FB` ne l'appellent pas). Depuis que `drzenginepgefb` déclare
+  lui-même sa dépendance PNG, ces appels sont redondants mais inoffensifs.
+- SAM (TTS) : `SAM_LIB_DIR` est sur le chemin d'include, mais ses sources
+  sont commentées dans le CMake et aucun `IDrzSam` n'est instancié — le TTS
+  n'est pas câblé. Deux copies divergentes de SAM coexistent (`lib/sam` et
+  `test_projects/test_samminiaudio/sam`, seule la seconde est validée) ; ce
+  qui existe, ce qui a été vérifié sur ARM et ce qui manque sur la cible sont
+  dans `docs/audio-pi.md`. `FBGRAPHICS_LIB_DIR` (`lib/fb`) pointe vers un
+  dossier qui n'existe plus : variable morte, le framebuffer vient de
+  drzengine.
 - Les handlers de paquets série (`ProcessJ7*`, `ProcessVictron*`) sont vides —
   toute nouvelle donnée à afficher passe forcément par un câblage vers la page.
 - Les tests dans `test_projects/` sont indépendants (chacun son CMake), ce ne
@@ -310,7 +396,9 @@ Le build `PLATFORM=BUILDROOT` ne se suffit pas à lui‑même : il livre juste
 un binaire ARM (`vanassistant.buildroot`) qu'une distribution Buildroot
 séparée doit intégrer dans une image SD. Cette distribution vit **en dehors
 du repo vanassistant** et se répartit sur trois emplacements sur la machine
-de dev.
+de dev. L'image n'a **aucune chaîne audio** (ni `alsa-lib`, ni
+`dtparam=audio=on`, ni module `snd-*` chargé au boot) : prérequis et options
+de sortie dans `docs/audio-pi.md` §3-4.
 
 ### 13.1 Emplacements
 
@@ -398,7 +486,7 @@ curseur invisible, fsck désactivé → écran totalement dispo pour VanAssistan
 | Fichier                                       | Rôle                                      |
 | --------------------------------------------- | ----------------------------------------- |
 | `etc/inittab`                                 | Init BusyBox, gettys désactivés           |
-| `etc/init.d/S01a_vanassistant`                | `exec /opt/vanassistant/vanassistant`     |
+| `etc/init.d/S01a_vanassistant`                | lance `/opt/vanassistant/vanassistant` **sans `--serial`** → l'UART n'est pas lu |
 | `opt/vanassistant/vanassistant`               | Symlink/copie du binaire principal        |
 | `opt/vanassistant/vanassistant.buildroot`     | Binaire brut copié depuis `build.buildroot/` |
 | `opt/vanassistant/testpgefb`                  | Binaire de test framebuffer (débug)       |
@@ -476,9 +564,12 @@ en local (`vanassistant.sdcard.img`).
 5. `S01a_vanassistant` lance `/opt/vanassistant/vanassistant` — l'app prend
    le contrôle du framebuffer via le backend PGEFB
 
-Aucun shell n'est exposé sur l'écran (getty commentés). Le débogage passe
-par UART (`/dev/ttyAMA0`, 115200) ou en réactivant temporairement le getty
-dans `etc/inittab`.
+Aucun shell n'est exposé, ni à l'écran ni sur l'UART (`inittab` de
+l'overlay n'a aucun getty, la console kernel est sur `tty3`).
+`/dev/ttyAMA0` est libéré par `dtoverlay=disable-bt` pour le protocole série,
+mais `S01a_vanassistant` ne le passe pas encore à l'app (`--serial`). Pour
+déboguer : réactiver temporairement un getty dans `etc/inittab` (tty1 ou
+ttyAMA0) puis `build-image`.
 
 ### 13.6 Contraintes / pièges spécifiques Buildroot
 
@@ -523,8 +614,15 @@ Projets PlatformIO indépendants (build séparé, chacun a son `platformio.ini`)
 - `esp32-s3-va-imu-sender` — envoie les données IMU sur série.
 - `esp32-s3-va-imu-calibration` — routine de calibration IMU (one‑shot).
 
-Ils émettent des paquets au format `J7PacketHeader` défini côté VanAssistant
-et compris par `SerialProtocol::ReadSerial()`.
+Ils émettent des paquets au format `J7PacketHeader`, mais chacun avec **sa
+propre copie de `SerialProtocol.h`**, divergente de celle de l'app
+(`docs/plan-migration-canbus.md` §1.3) : IMU sur 6 floats côté firmwares
+contre 9 côté app, en-tête de 5 octets sur l'ATmega contre 8 sur ARM/x86,
+marqueurs texte (`P`/`T`/`I`/`D`) émis avant chaque paquet binaire,
+`sendDashboardPacket()` qui copie `imuData`. La chaîne IMU → hub → Pi n'est
+donc pas compatible bit à bit aujourd'hui ; c'est ce que la migration CAN
+doit résoudre. Toute correction v1 ici doit être répliquée dans les trois
+copies.
 
 ## 15. Outils (tools/)
 
@@ -539,36 +637,56 @@ ceux qui sont voulus (via `add_subdirectory`).
 | `obj-viewer`         | Aperçu 3D interactif d'un OBJ (X11)                    |
 | `serial-gui`         | GUI de debug/injection de paquets série                |
 | `project-generator`  | Instancie un nouveau projet DrzEngine depuis template  |
+| `gfx3d-bench`        | Bench headless du pipeline 3D de drzengine (skill `vanassistant-gfx3d-bench`) |
+| `widget-bench`       | Bench headless des pages/widgets de l'app, `--dump` pour voir une page sans X11 (skill `vanassistant-widget-bench`) |
+| `common/`            | `bench_common.h` : statistiques, enregistrement/diff d'image, baseline, partagés par les deux bancs |
+
+Binaires produits dans `tools/` (gitignorés) : `png2h`, `font2h`, `obj2h`,
+`objviewer.linux_x11`, `serialgui`, `genproject`, `gfx3dbench`, `widgetbench`.
+Les deux bancs se configurent aussi seuls (`cmake -S tools/<bench> -B
+tools/build.<bench>`), ce que font leurs skills.
 
 `project-generator` : `./project-generator -n MyProject -p LINUX_X11 -d /parent/dir`
 copie `test_projects/template_drzengineproject/` avec substitutions.
 
-Il existe également un script Python : `scripts/make_sprite_header.py file.png out.h`
-mais le dossier `scripts/` n'est pas présent à la racine actuelle — vérifier
-avant de le référencer.
+Il existe également un script Python hors CMake :
+`python3 tools/make_sprite_header.py file.png out.h` (sprite raw en header).
 
 ## 16. Étapes typiques pour ajouter…
 
 ### Une nouvelle page
-1. Créer `src/vanassistant/PageXxx.{h,cpp}` héritant de `DisplayPage("xxx")`.
+1. Créer `src/vanassistant/PageXxx.{h,cpp}` héritant de `DisplayPage("xxx")` —
+   le nom est celui que `GoToPage("xxx")` cherche (`PageMenu` attend déjà
+   une page `settings`).
 2. Ajouter les include et instancier dans `VanAssistantApp::Setup()`.
 3. `DisplayPageManager::AddPage(xxxPage);`
-4. Câbler la navigation (bouton dans `PageMenu` ou timer).
-5. Rebuild — le glob `src/vanassistant/*.cpp` prend le `.cpp` automatiquement.
+4. Câbler la navigation (bouton dans `PageMenu` ou timer). Passer les widgets
+   par `AddWidget()` dans `Load()` pour qu'ils apparaissent dans
+   `widgetbench --list`.
+5. Rebuild — le glob `src/vanassistant/*.cpp` prend le `.cpp` automatiquement
+   (re-lancer `cmake` : un glob n'est évalué qu'à la configuration).
 
 ### Un widget
 1. Créer `src/vanassistant/pages/<page>/widgets/MyWidget.h` header‑only,
    héritant éventuellement de `Widget`.
-2. L'inclure dans la page cible, l'instancier dans `Load()`, l'appeler dans
-   `Update()` et `Render()`.
+2. L'inclure dans la page cible, l'instancier dans le constructeur et
+   l'enregistrer par `AddWidget()` dans `Load()` (`DisplayPageManager`
+   appelle alors `Update()`/`Render()`), ou l'appeler à la main depuis la
+   page comme `park`/`assistant`.
+3. Texte : `DrawText(t, x, y)` = haut de ligne (§7). Mesurer avec
+   `GetTextBounds` seulement quand le texte change, pas à chaque frame.
+4. Avant/après : `widgetbench --page <page> --dump` / `--verify` et
+   `--compare` (skill `vanassistant-widget-bench`).
 
 ### Un sprite embarqué
-1. `tools/png-to-header monfichier.png sortie.h`
+1. `tools/png2h monfichier.png sortie.h` (ou
+   `python3 tools/make_sprite_header.py monfichier.png sortie.h`)
 2. Placer le header dans `src/vanassistant/pages/<page>/sprites/`.
 3. Inclure et instancier `Sprite s(w, h, data);` puis `gfx->DrawSprite(x, y, &s);`.
 
 ### Une font
-1. `tools/font-to-header police.ttf 12 sortie.h` (taille en pt).
+1. `tools/font2h police.ttf 12 32 126 sortie.h` (`<ttf> <taille_pt>
+   <premier_char> <dernier_char> [sortie.h]`, codepoints en décimal).
 2. Placer dans `src/vanassistant/fonts/`.
 3. `gfx->LoadFont("nom", const_cast<font*>(&NomFont));` dans `Setup()`.
 
@@ -593,6 +711,17 @@ avant de le référencer.
   que sur `src/vanassistant/*.cpp`).
 - Ne pas introduire de dépendance système non listée dans le README sans
   mettre à jour le README et le CMake.
+- Ne pas ajouter d'offset vertical à la main sur un `DrawText` (`+ bounds.h`,
+  `+ 60`…) : `y` est le haut de la ligne, voir §7 et
+  `drzengine/docs/text-rendering.md`.
+- Ne pas réintroduire un rendu 3D côté widget (painter's algorithm sans depth
+  buffer) : tout passe par `GFX3D::PipeLine`.
+- Ne pas recréer des pages ou des widgets dans `tools/widget-bench` : il
+  compile les sources de l'app et doit mesurer ce qu'elle construit.
+- Ne pas écrire de code pour le bus CAN tant que `docs/plan-migration-canbus.md`
+  n'est pas gelé (voir `CLAUDE.md`).
+- Ne pas annoncer un gain de performance sous 3 % : c'est le plancher de bruit
+  des deux bancs.
 
 ## 18. Critères d'acceptation par défaut
 

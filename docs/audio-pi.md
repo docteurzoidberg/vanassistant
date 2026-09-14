@@ -1,0 +1,183 @@
+# Audio sur le Raspberry Pi Zero W — TTS SAM + miniaudio
+
+État des lieux et prérequis pour faire parler VanAssistant sur la cible
+Buildroot. Diagnostic établi le 2026-09-14 (cross-compilation + exécution
+sous `qemu-arm-static` contre le rootfs généré). Référencé depuis
+`.github/prompts/vanassistant.prompt.md` (§1, §12, §13).
+
+**Résumé** : SAM synthétise sur ARM sans rien changer ; miniaudio compile et
+tourne mais tombe sur son backend `Null` (silencieux) parce que l'image n'a
+pas `libasound.so.2`. Rien n'est câblé dans l'app. Le blocage principal est
+une décision matérielle : le Zero W n'a pas de sortie audio.
+
+## 1. Ce qui existe dans le code
+
+| Où | Quoi | État |
+| --- | --- | --- |
+| `drzengine/include/IDrzSam.h` | `virtual bool Say(std::string) = 0;` | interface seule, aucune implémentation dans le moteur |
+| `drzengine/include/DrzSam.h` | singleton `DrzSam::Get()/Set()` | jamais appelé |
+| `src/vanassistant/PageAssistant.{h,cpp}` | ctor `PageAssistant(IDrzSam*)`, membre `sam`, `Say()`, `BeforeSayCallback()` | `VanAssistantApp.cpp` utilise le ctor **sans argument** → `sam` non initialisé ; `Say()` ne fait que `textAnimator->QueueText()` et retourne `false` ; `BeforeSayCallback()` vide (« HELP NEEDED ») |
+| `lib/sam/src/*.c` + `include/sam/*.h` | port SAM « C++-friendly » (`extern "C"`, `unsigned char*`) | **non compilé** (`CMakeLists.txt` l. 74-75 commentées) ; `CMakeLists.txt` l. 53 ajoute `lib/sam/include` à l'include path, dossier inexistant |
+| `include/miniaudio.h` | v0.11.21 (2023-11) | jamais compilé (`MINIAUDIO_IMPLEMENTATION` défini nulle part) |
+| `test_projects/test_samminiaudio/` | **démo standalone qui parle** (commit `2b9a0f5`, 2025-08-03) : `Drz_Miniaudio_Sam.h` implémente `drz::IDrzSam::Say()`, PGE + touche ESPACE | sa propre copie de SAM (signatures `char*`, `EnableDebug()`) et miniaudio v0.11.22 — **diverge fortement** de `lib/sam` (plusieurs milliers de lignes, pas que du formatage) |
+| `samlibs/` | SAM upstream (`SAM-master`) et `ESP8266SAM-master` | référence, jamais compilés dans l'app |
+
+Historique : port initial juin 2024 (`05e1a4f`…`e86ffed`, SDL → miniaudio),
+`Drz_Sam_Miniaudio.{h,cpp}` dans l'ancien `lib/drzengine` (`c225253`),
+**supprimés lors du refacto moteur** (`c48d205`, `0c0c043`, août 2024) et
+jamais recréés dans le drzengine séparé. Dernier travail : la démo du
+2025-08-03. Côté moteur, `IDrzSam::Setup()` → `Say(std::string)` le
+2026-08-11 (`c579c16`), interface seulement.
+
+Pipeline de la démo : texte → `TextToPhonemes(input)` (reciter) →
+`SetInput()` + `SAMMain()` → buffer **u8 mono 22 050 Hz** lu par le
+`data_callback` miniaudio, dans un `std::thread` détaché par `Say()`.
+
+**`Say()` bloque-t-il le rendu ?** La démo est un banc d'essai pour ça
+(`./sam_demo --auto 15`, ou ESPACE/1/2/3 à la main) : animation continue,
+graphe du temps de frame, chrono autour de `Say()`. Mesuré le 2026-09-14 sur
+le desktop : la synthèse (`TextToPhonemes` + `SAMMain`) est **synchrone dans
+le thread appelant** mais ne coûte que 0,3 ms (6 caractères) à 1,1 ms
+(95 caractères) ; la lecture est asynchrone ; aucune frame > 40 ms. Sur le
+Pi Zero W (ARM11 ~10× plus lent) compter ~5-15 ms par phrase — acceptable en
+une frame, mais à mesurer avec le même banc (`--auto` fonctionne sans
+clavier, `--dump f.ppm` enregistre une frame).
+
+## 2. Vérification du 2026-09-14 (reproductible)
+
+Toolchain Buildroot (`arm-buildroot-linux-gnueabihf-g++` 13.3, C++17), SAM de
+la démo + miniaudio + un `main` de test qui synthétise une phrase et la joue :
+
+```bash
+S=/tmp/samtest && mkdir -p $S && cd $S
+cp -r ~/dev/vanassistant/test_projects/test_samminiaudio/{sam,miniaudio.h} .
+CC=~/sdk/buildroot/output/host/bin/arm-buildroot-linux-gnueabihf-gcc
+CXX=~/sdk/buildroot/output/host/bin/arm-buildroot-linux-gnueabihf-g++
+for f in sam reciter render debug; do $CC -O2 -w -c sam/$f.c -o $f.o; done
+# main.cpp : #define MINIAUDIO_IMPLEMENTATION, extern "C" { int debug = 0; }, TextToPhonemes → SAMMain → ma_device u8/1/22050
+$CXX -std=c++17 -O2 -w -c main.cpp && $CXX main.o sam.o reciter.o render.o debug.o -o samtest_arm -lpthread -ldl -lm
+qemu-arm-static -L ~/sdk/buildroot/output/target ./samtest_arm "Hello, I am your assistant"
+```
+
+Résultat :
+
+```
+SAM: 47082 samples (2.14s @22050Hz)     ← synthèse OK
+backend miniaudio: Null                  ← pas de libasound.so.2 dans le rootfs
+device: NULL Playback Device
+OK
+```
+
+`readelf -d` : le binaire ne dépend que de `libstdc++`, `libm`, `libgcc_s`,
+`libc` — toutes déjà dans le rootfs. `qemu-arm-static` est dans
+`/usr/bin` sur la machine de dev.
+
+## 3. Chaîne audio cible : présent / manquant
+
+| Composant | Compile sur ARM | Sur l'image actuelle | Manque |
+| --- | --- | --- | --- |
+| SAM (C pur, aucune dépendance, écrit pour un C64) | ✅ | ✅ synthèse OK | rien — l'ARM11 à 1 GHz suffit largement |
+| miniaudio | ✅ zéro dépendance à la compilation : il `dlopen("libasound.so.2")` à l'exécution et n'inclut `<alsa/asoundlib.h>` que sous `MA_NO_RUNTIME_LINKING` | ⚠️ backend `Null` | `libasound.so.2` + `/usr/share/alsa/alsa.conf` dans le rootfs |
+| Kernel (`output/build/linux-custom/.config`, 6.1.93+) | — | ✅ `CONFIG_SND=m`, `CONFIG_SND_BCM2835=m` (`snd-bcm2835.ko` dans `vanassistant_overlay/lib/modules/`), `CONFIG_SND_USB_AUDIO=m`, `CONFIG_SND_BCM2835_SOC_I2S=m`, `CONFIG_SND_SOC_PCM5102A=m` | rien à recompiler, mais **aucun module son n'est chargé au boot** : devtmpfs sans mdev hotplug, `S01a_vanassistant` ne fait aucun `modprobe` |
+| Firmware Pi (`board/vanassistant-rpi0w/config.txt`) | — | ❌ pas de `dtparam=audio=on` | les overlays `audremap.dtbo`, `hifiberry-dac.dtbo`, `audioinjector-bare-i2s.dtbo` sont déjà dans `output/images/rpi-firmware/overlays/` |
+| Sortie physique | — | ❌ le Zero W n'a **ni jack ni DAC** | voir §4.4 |
+
+Le defconfig `vanassistant_rpi0w_defconfig` ne contient aucun paquet audio
+(seulement busybox, xz, kmod, rpi-firmware).
+
+## 4. Ce qu'il faut pour entendre du son (tout côté `~/sdk/buildroot`)
+
+Rien de tout cela ne touche au dépôt `vanassistant`.
+
+### 4.1 Buildroot
+
+- `BR2_PACKAGE_ALSA_LIB=y` → `libasound.so.2` + `/usr/share/alsa/alsa.conf`
+  (~1,5 Mo dans un rootfs de 120 Mo). Sans `alsa.conf`, libasound se charge
+  mais n'ouvre aucun device.
+- Optionnel mais recommandé pour tester à la main avant de toucher l'app :
+  `BR2_PACKAGE_ALSA_UTILS=y` + `BR2_PACKAGE_ALSA_UTILS_APLAY=y` +
+  `BR2_PACKAGE_ALSA_UTILS_AMIXER=y` (`aplay -l`, `speaker-test`).
+- Modifier le defconfig (pas `.config`, cf. prompt §13.6) puis
+  `make vanassistant_rpi0w_defconfig && make` — `rootfs.ext4` et `sdcard.img`
+  sont régénérés.
+
+### 4.2 `config.txt`
+
+- `dtparam=audio=on` (charge le DT node bcm2835-audio).
+- Plus l'overlay de la sortie choisie (§4.4).
+
+### 4.3 Chargement des modules
+
+Pas de mdev/udev : ajouter dans `S01a_vanassistant` (ou un `S02modules`)
+avant de lancer l'app, selon la sortie :
+
+```sh
+modprobe snd-bcm2835          # PWM / HDMI
+modprobe snd-soc-pcm5102a     # DAC I2S (+ snd-soc-bcm2835-i2s, tirés par dépendance)
+modprobe snd-usb-audio        # DAC USB
+```
+
+Vérifier avec `cat /proc/asound/cards` puis `aplay -l`.
+
+### 4.4 Sortie physique — la décision à prendre
+
+| Option | `config.txt` | Matériel | Remarques |
+| --- | --- | --- | --- |
+| **PWM sur GPIO18/19** | `dtoverlay=audremap,pins_18_19` | filtre RC passe-bas + petit ampli (PAM8403…) | zéro composant numérique, qualité « radio AM » — largement suffisant pour SAM, et raccord avec sa voix |
+| **DAC I2S** (PCM5102A, « HiFiBerry DAC ») | `dtoverlay=hifiberry-dac` | module ~3 €, 5 GPIO (BCK 18, LRCK 19, DIN 21 + alim) | propre, drivers déjà compilés en modules |
+| **DAC USB** | — | dongle USB + câble/hub OTG | drivers présents ; le Zero W n'a qu'un micro-USB data (la série est sur l'UART GPIO `ttyAMA0`, pas sur l'USB) |
+| HDMI | — | écran HDMI avec HP | sans objet : l'écran 320×240 est en framebuffer, pas en HDMI |
+
+PWM `pins_18_19` et I2S partagent GPIO18/19 : pour garder les deux, remapper
+le PWM sur `dtoverlay=audremap,pins_12_13`.
+
+### 4.5 Test sans l'app
+
+Copier `samtest_arm` (§2) sur la carte SD et le lancer : il affiche le backend
+et le device trouvés par miniaudio. Attendu après §4.1-4.3 : `backend: ALSA`,
+`device: bcm2835 Headphones` (ou le nom du DAC).
+
+## 5. Intégration côté app (à faire, dans l'ordre)
+
+1. **Une seule copie de SAM.** Celle de `test_projects/test_samminiaudio/sam/`
+   est la seule validée ; `lib/sam` + `include/sam` sont l'ancienne tentative
+   (à supprimer ou à réaligner). Même chose pour `miniaudio.h` (0.11.21 dans
+   `include/`, 0.11.22 dans la démo).
+2. **Où vit `Drz_Miniaudio_Sam`.** Le README de drzengine dit « provided by
+   the app ». Une implémentation dans l'app + un `IDrzSam` nul pour les
+   cibles sans audio (`WASM`, `WIN`, X11 sans carte son) évite de propager
+   miniaudio dans le moteur. Injecter via `DrzSam::Set()` et le ctor
+   `PageAssistant(IDrzSam*)` (le ctor sans argument disparaît).
+3. **File d'attente + callback** (la note dans `PageAssistant.cpp` l. 103).
+   La démo lance un thread détaché par `Say()` avec un état global : deux
+   `Say()` successifs se marchent dessus. Il faut un thread audio unique qui
+   dépile une file, et un callback vers `PageAssistant::BeforeSayCallback()`
+   pour synchroniser le `VerticalTextAnimator` avec la voix (le texte doit
+   défiler quand la phrase commence, pas quand elle est mise en file).
+4. **`J7_SAY_TEXT` → `Say()`** : le handler
+   `VanAssistantApp::ProcessJ7SayTextPacketData()` est vide.
+   Cela touche au protocole série → à coordonner avec le plan CAN
+   (`docs/plan-migration-canbus.md`, décision D7 « Texte TTS », flag
+   `tts_busy`). Ne pas coder tant que la spec v2 n'est pas gelée.
+5. Buildroot : §4, puis `va_buildroot.sh` pour l'image.
+
+## 6. Pièges connus de la lib SAM (copie de la démo)
+
+- **Tout l'état est global et non réentrant** (`input[256]`, `pitches[]`,
+  `frequency*[]`, `SampleBuffer[22050]`, `speed/pitch/mouth/throat`) : un seul
+  `SAMMain()` à la fois, jamais depuis deux threads.
+- **`SAMMain()` fait `buffer = malloc(22050*10)` à chaque appel et ne libère
+  jamais** (`sam.c` l. 94-95, « TODO check for free the memory ») : 220 Ko de
+  fuite par phrase. À corriger dans l'intégration (allouer une fois, ou
+  `free()` avant le prochain `Say()`). Plafond : 10 s de parole par phrase.
+- **`bufferpos` est en 1/50 d'échantillon** : le nombre d'échantillons
+  produits est `GetBufferLength() / 50` (d'où le `/ 50` dans la démo).
+- La lib attend un `int debug` défini par l'appelant (`Drz_Miniaudio_Sam.h`
+  le fournit dans son `extern "C"`) ; sans lui, erreur de link
+  « undefined reference to `debug` ».
+- Le texte doit se terminer par `[` (fin de phrase pour le reciter) — la démo
+  fait `strcat(input, "[")` ; SAM ne lit que de l'ASCII (pas d'UTF-8, cf.
+  plan CAN §D7).
+- Format de sortie fixe : u8 mono 22 050 Hz, silence = `0x80`.
+- miniaudio sur Linux : linker `-lpthread -ldl -lm` ; `MA_NO_RUNTIME_LINKING`
+  obligerait à avoir les en-têtes ALSA dans le sysroot — ne pas le définir.

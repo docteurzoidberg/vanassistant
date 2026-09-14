@@ -148,5 +148,8 @@ Utiliser cette skill pour valider un changement avant de passer à
 ## Références
 
 - Prompt projet : `.github/prompts/vanassistant.prompt.md` §3 (mapping PLATFORM → BACKEND) et §9 (commandes de build)
-- CMake VanAssistant : `CMakeLists.txt` L30–68 (mapping) et L101–294 (blocs par plateforme)
+- CMake VanAssistant : `CMakeLists.txt` — mapping `PLATFORM → BACKEND` dans le bloc
+  `if(DEFINED PLATFORM)` (~L30–50), blocs par plateforme de `if(${PLATFORM} STREQUAL "LINUX_X11")`
+  à `endif()` (~L110–305), cibles `deploy`/`image` en fin de fichier
+- Règles de travail (changelog, checkpoint) : `CLAUDE.md` à la racine
 - Skill sœur : `.claude/skills/vanassistant-buildroot/SKILL.md`
