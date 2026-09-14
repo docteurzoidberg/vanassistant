@@ -49,6 +49,20 @@ d'environnement personnel (dotfiles, PATH…).
     l'affichage du premier `Say()`. Le widget démarre caché et ne dépile plus
     une file vide au premier `Update()` (c'était un `front()` sur une
     `std::queue` vide, indéfini, jusque-là masqué par ces salutations).
+  - **`TTSTextAnimator`** (`pages/assistant/widgets/`, copie de `TextAnimator`
+    qui reste dans l'arbre mais n'est plus utilisé) : le sous-titre n'a plus
+    de file à lui, il affiche la phrase que le TTS est en train de jouer
+    (`IDrzSam::GetCurrentText()` / `GetUtteranceId()`, la file du TTS est la
+    seule) et **retient le TTS** sur cette phrase (`IDrzSam::Hold()`) tant
+    qu'elle n'est pas entièrement tapée (même vitesse, 0,1 s/caractère) puis
+    affichée 1,5 s : le texte ne s'efface jamais pendant la lecture, la
+    phrase suivante ne démarre qu'ensuite, et les deux ne dérivent plus.
+    File vide → le bandeau se cache. Le `Hold` est un bail de 500 ms renouvelé
+    à chaque frame (`SamMiniaudio::HOLD_LEASE_MS`) : si on quitte la page
+    assistant pendant une phrase, le TTS enchaîne quand même (vérifié : phrase
+    envoyée depuis la page route, jouée pendant l'absence). `PageAssistant::Say()`
+    ne nourrit plus le widget. `SamMiniaudio` garde une file de phrases
+    (texte + échantillons + 150 ms de blanc) au lieu d'un seul tampon.
   - Série : `VanAssistantApp::ProcessJ7SayTextPacketData()` (handler vide
     jusque-là) appelle `assistantPage->Say()` — copie bornée par `len` et
     `strnlen`, le texte n'étant pas forcément terminé par NUL sur le fil.

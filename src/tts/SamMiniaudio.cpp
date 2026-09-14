@@ -11,6 +11,7 @@ int debug = 0;
 }
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -75,15 +76,19 @@ bool SamMiniaudio::Say(std::string text) {
   // bufferpos counts in 1/50 of a sample.
   char* samples = GetBuffer();
   const size_t count = (size_t)GetBufferLength() / 50;
-  {
-    std::lock_guard<std::mutex> lock(mutex);
-    pcm.insert(pcm.end(), samples, samples + count);
-    pcm.insert(pcm.end(), GAP_SAMPLES, SILENCE);
-    speaking = true;
-  }
+  Utterance utterance;
+  utterance.text = std::move(text);
+  utterance.samples.reserve(count + GAP_SAMPLES);
+  utterance.samples.insert(utterance.samples.end(), samples, samples + count);
+  utterance.samples.insert(utterance.samples.end(), GAP_SAMPLES, SILENCE);
   // SAMMain() mallocs a fresh 220 KB buffer on every call and never frees it
   // (its own TODO). Nothing reads it after GetBuffer(), so release it here.
   std::free(samples);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    queue.push_back(std::move(utterance));
+    speaking = true;
+  }
   return true;
 }
 
@@ -91,6 +96,8 @@ bool SamMiniaudio::IsSpeaking() { return speaking; }
 
 float SamMiniaudio::GetLevel() {
   std::lock_guard<std::mutex> lock(mutex);
+  if (queue.empty()) return 0.0f;
+  const std::vector<uint8_t>& pcm = queue.front().samples;
   if (playPos >= pcm.size()) return 0.0f;
   const size_t end = std::min(pcm.size(), playPos + LEVEL_WINDOW);
   int peak = 0;
@@ -103,6 +110,23 @@ float SamMiniaudio::GetLevel() {
   return std::min(1.0f, (float)peak / 112.0f);
 }
 
+std::string SamMiniaudio::GetCurrentText() {
+  std::lock_guard<std::mutex> lock(mutex);
+  // Only once its first samples went out: before that the subtitle would
+  // start typing a sentence the voice has not begun.
+  if (queue.empty() || !frontStarted) return "";
+  return queue.front().text;
+}
+
+uint32_t SamMiniaudio::GetUtteranceId() { return utteranceId; }
+
+static int64_t NowMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+void SamMiniaudio::Hold(bool h) { holdUntilMs = h ? NowMs() + HOLD_LEASE_MS : 0; }
+
 void SamMiniaudio::DataCallback(ma_device* device, void* output, const void*,
                                 uint32_t frameCount) {
   static_cast<SamMiniaudio*>(device->pUserData)->Fill((uint8_t*)output, frameCount);
@@ -114,14 +138,25 @@ void SamMiniaudio::Fill(uint8_t* out, size_t frames) {
     std::memset(out, SILENCE, frames);
     return;
   }
-  const size_t available = pcm.size() - playPos;
-  const size_t n = std::min(frames, available);
-  std::memcpy(out, pcm.data() + playPos, n);
-  std::memset(out + n, SILENCE, frames - n);
-  playPos += n;
-  if (playPos >= pcm.size()) {
-    pcm.clear();
+  size_t done = 0;
+  while (done < frames && !queue.empty()) {
+    const std::vector<uint8_t>& pcm = queue.front().samples;
+    if (!frontStarted) {
+      frontStarted = true;
+      utteranceId++;
+    }
+    const size_t n = std::min(frames - done, pcm.size() - playPos);
+    std::memcpy(out + done, pcm.data() + playPos, n);
+    done += n;
+    playPos += n;
+    if (playPos < pcm.size()) break;
+    // This sentence is over. Held: keep it current and play silence until
+    // whoever holds lets go (or stops renewing). Otherwise move on now.
+    if (NowMs() < holdUntilMs) break;
+    queue.pop_front();
     playPos = 0;
-    speaking = false;
+    frontStarted = false;
   }
+  std::memset(out + done, SILENCE, frames - done);
+  speaking = !queue.empty();
 }

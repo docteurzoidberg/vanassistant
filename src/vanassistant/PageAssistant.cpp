@@ -73,10 +73,11 @@ void PageAssistant::Load() {
   
 
 
-  // Subtitle strip at the bottom: types out what Say() is speaking. The
-  // cursor is 11 rows tall, the height of Solid_Mono8pt7b's capitals, so it
-  // sits exactly on them (drzengine/docs/text-rendering.md).
-  textAnimator = new TextAnimator("solidmono8", 0.1f, 1.5f, 0.5f, 8, 11, 4, gfx->GetScreenHeight() - 20, gfx->GetScreenWidth() - 8, 6, WHITE, true);
+  // Subtitle strip at the bottom: types out the sentence the voice is
+  // playing and keeps it up until it has been read (1.5 s after the last
+  // letter). The cursor is 11 rows tall, the height of Solid_Mono8pt7b's
+  // capitals, so it sits exactly on them (drzengine/docs/text-rendering.md).
+  textAnimator = new TTSTextAnimator(sam, "solidmono8", 0.1f, 1.5f, 0.5f, 8, 11, 4, gfx->GetScreenHeight() - 20, gfx->GetScreenWidth() - 8, 6, WHITE, true);
 }
 
 void PageAssistant::Activate(DisplayPage* lastPage) {
@@ -129,8 +130,8 @@ void PageAssistant::Render() {
   //DrawFPS( gfx->GetFPS());
 }
 
+// The subtitle follows the TTS queue by itself, nothing to feed here.
 bool PageAssistant::Say(const std::string& text) {
-  textAnimator->QueueText(text);
   if(sam == nullptr) {
     std::cout << "PageAssistant::Say: no voice" << std::endl;
     return false;

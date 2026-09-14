@@ -11,7 +11,7 @@
 
 #include "pages/common/widgets/Starfield.h" 
 
-#include "pages/assistant/widgets/TextAnimator.h"
+#include "pages/assistant/widgets/TTSTextAnimator.h"
 #include "pages/assistant/widgets/VerticalTextAnimator.h"
 #include "pages/assistant/widgets/Road.h"
 #include "pages/assistant/widgets/ScoutScene3d.h"
@@ -62,7 +62,7 @@ private:
   Road* road;
   Starfield* starfield;
   VerticalTextAnimator* verticalTextAnimator; 
-  TextAnimator* textAnimator; 
+  TTSTextAnimator* textAnimator;
 
   WidgetScoutScene3d* sceneScout3d;
 
