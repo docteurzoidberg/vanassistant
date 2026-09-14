@@ -13,7 +13,7 @@ class TextAnimator : public Widget {
 public:
   TextAnimator(std::string fontname, float typeSpeed, float pauseTime, float cursorBlinkRate, float cursorWidth, float cursorHeight, int x, int y, int width, int height, Color col= WHITE, bool fillBg = true)
     : Widget(x, y, width, height), engine(DrzEngine::Get()), gfx(DrzGraphics::Get()), fontname(fontname), typeSpeed(typeSpeed), pauseTime(pauseTime), cursorBlinkRate(cursorBlinkRate), cursorWidth(cursorWidth), cursorHeight(cursorHeight), col(col), 
-      currentIndex(0), isTyping(false), cursorVisible(true), firstMessage(true), displayText(true), fillBg(fillBg), xOffset(x), yOffset(y) {
+      currentIndex(0), isTyping(false), isPaused(false), cursorVisible(true), displayText(false), fillBg(fillBg), xOffset(x), yOffset(y) {
 
     lastUpdate = engine->Now();
     lastCursorBlink = engine->Now();
@@ -32,9 +32,11 @@ public:
     
     auto now = engine->Now();
 
-    if (firstMessage) {
+    // Idle and hidden until something is queued; the pause after a line then
+    // keeps it on screen a moment before the next one or hiding again.
+    if (!isTyping && !displayText) {
+      if (textQueue.empty()) return;
       StartTyping();
-      firstMessage = false;
       return;
     }
 
@@ -80,7 +82,6 @@ private:
   bool isTyping;
   bool isPaused;
   bool cursorVisible;
-  bool firstMessage;
   bool displayText;
   bool fillBg = true;
   int xOffset;

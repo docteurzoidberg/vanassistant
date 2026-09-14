@@ -73,10 +73,10 @@ void PageAssistant::Load() {
   
 
 
-  //textanimator
-  textAnimator = new TextAnimator("solidmono8", 0.1f, 1.5f, 0.5f, 8, 16, 4, gfx->GetScreenHeight() - 20, gfx->GetScreenWidth() - 8, 6, WHITE, true);
-  textAnimator->QueueText("Hello, I am your assistant.");
-  textAnimator->QueueText("I am here to help you.");
+  // Subtitle strip at the bottom: types out what Say() is speaking. The
+  // cursor is 11 rows tall, the height of Solid_Mono8pt7b's capitals, so it
+  // sits exactly on them (drzengine/docs/text-rendering.md).
+  textAnimator = new TextAnimator("solidmono8", 0.1f, 1.5f, 0.5f, 8, 11, 4, gfx->GetScreenHeight() - 20, gfx->GetScreenWidth() - 8, 6, WHITE, true);
 }
 
 void PageAssistant::Activate(DisplayPage* lastPage) {
@@ -93,7 +93,7 @@ void PageAssistant::Update(float elapsedTime) {
   
   starfield->Update(elapsedTime);
 
-  //textAnimator->Update(elapsedTime);
+  textAnimator->Update(elapsedTime);
   verticalTextAnimator->Update();
   //road->Update(elapsedTime);
   
@@ -121,7 +121,7 @@ void PageAssistant::Render() {
   verticalTextAnimator->DrawText();
   //road->Render(); 
   sceneScout3d->Render();
-  //textAnimator->Render();
+  textAnimator->Render();
   //faceModel->Render(); 
 
   DrawTitle();
@@ -130,6 +130,7 @@ void PageAssistant::Render() {
 }
 
 bool PageAssistant::Say(const std::string& text) {
+  textAnimator->QueueText(text);
   if(sam == nullptr) {
     std::cout << "PageAssistant::Say: no voice" << std::endl;
     return false;

@@ -12,6 +12,9 @@
 #include "fonts/B612Mono_Regular6pt7b.h"
 
 #include "SerialProtocol.h"
+
+#include <algorithm>
+#include <cstring>
 #include "DisplayPageManager.h"
 
 #include "PageMenu.h"
@@ -118,10 +121,15 @@ void VanAssistantApp::ProcessJ7IMUPacketData(J7IMUPacketData* data) {
   //TODO
 }
 
+// J7_SAY_TEXT: the only other way, with the console, to make the assistant
+// speak. len bounds the copy, text may not be NUL-terminated on the wire.
 void VanAssistantApp::ProcessJ7SayTextPacketData(J7SayTextPacketData* data) {
-  std::string text(data->text);
+  const size_t len = std::min<size_t>(data->len, sizeof(data->text));
+  std::string text(data->text, strnlen(data->text, len));
   std::cout << "Say text packet received: " << text << std::endl;
-  //TODO
+  if(assistantPage != nullptr && !text.empty()) {
+    assistantPage->Say(text);
+  }
 }
 
 void VanAssistantApp::ProcessJ7DashboardPacketData(J7DashboardPacketData* data) {

@@ -41,11 +41,29 @@ d'environnement personnel (dotfiles, PATH…).
     → `IDrzSam::Say()`. `PageAssistant` n'a plus qu'un ctor `(IDrzSam*)`,
     nullable (bench) ; `BeforeSayCallback()` et le vieux code de test `MySam`
     supprimés.
+  - Sous-titre : le `TextAnimator` du bas de page (bandeau noir, `solidmono8`)
+    est enfin mis à jour et rendu ; `Say()` y empile le texte, qui se tape à
+    l'écran pendant que la voix le dit. Les deux salutations pré-empilées dans
+    `Load()` (« Hello, I am your assistant. » / « I am here to help you. »)
+    sont retirées : elles n'étaient pas dites et auraient retardé de ~5 s
+    l'affichage du premier `Say()`. Le widget démarre caché et ne dépile plus
+    une file vide au premier `Update()` (c'était un `front()` sur une
+    `std::queue` vide, indéfini, jusque-là masqué par ces salutations).
+  - Série : `VanAssistantApp::ProcessJ7SayTextPacketData()` (handler vide
+    jusque-là) appelle `assistantPage->Say()` — copie bornée par `len` et
+    `strnlen`, le texte n'étant pas forcément terminé par NUL sur le fil.
+    Avec la console, c'est la seule source de parole : plus aucun texte codé
+    en dur. Protocole v1 uniquement ; la version CAN reste au plan.
   - Lip-sync : `PageAssistant::Update()` passe `sam->GetLevel()` (pic des
     40 ms à venir, normalisé) à `Scout::SetVoiceLevel()` ; la mâchoire suit
     instantanément à l'ouverture et se referme à 6/s.
 
 ### Corrigé
+- Curseur du sous-titre (`TextAnimator`) : `cursorHeight` passait 16 pour
+  `Solid_Mono8pt7b` (ascent 13, capitales 11 rangs), il dépassait de 3 px
+  au-dessus de la boîte de ligne. Passé à 11 : il couvre exactement les
+  capitales (`y+2..y+12`), le calcul `y + GetFontAscent() - cursorHeight` de
+  `DrawCursor` était déjà le bon.
 - La page sous la console PGE (F1) réagissait aux lettres tapées dedans (et un
   « q » quittait l'app) — corrigé côté moteur (`DrzEngine_PGE::GetKey()` rend
   un bouton inactif tant que la console est ouverte, voir le changelog de

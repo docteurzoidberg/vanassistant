@@ -154,11 +154,10 @@ et le device trouvés par miniaudio. Attendu après §4.1-4.3 : `backend: ALSA`,
    dépile une file, et un callback vers `PageAssistant::BeforeSayCallback()`
    pour synchroniser le `VerticalTextAnimator` avec la voix (le texte doit
    défiler quand la phrase commence, pas quand elle est mise en file).
-4. **`J7_SAY_TEXT` → `Say()`** : le handler
-   `VanAssistantApp::ProcessJ7SayTextPacketData()` est vide.
-   Cela touche au protocole série → à coordonner avec le plan CAN
+4. ~~`J7_SAY_TEXT` → `Say()`~~ fait le 2026-09-14 sur le protocole v1
+   (`VanAssistantApp::ProcessJ7SayTextPacketData()`). La version CAN
    (`docs/plan-migration-canbus.md`, décision D7 « Texte TTS », flag
-   `tts_busy`). Ne pas coder tant que la spec v2 n'est pas gelée.
+   `tts_busy` ← `IDrzSam::IsSpeaking()`) reste au plan.
 5. Buildroot : §4, puis `va_buildroot.sh` pour l'image.
 
 ## 6. Pièges connus de la lib SAM (copie de la démo)
