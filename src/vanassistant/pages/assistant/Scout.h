@@ -42,19 +42,29 @@ public:
        scene->AddModel(rightEye);
      }
  */
-  void SetJawOpening(float opening) {
-    if (opening < 0.0f) {
-      opening = 0.0f;
-    } else if (opening > 1.0f) {
-      opening = 1.0f;
+  // Level of the voice being played, 0..1 (IDrzSam::GetLevel()). The jaw
+  // snaps open with it and closes more slowly, so syllables read as separate
+  // flaps instead of a jitter.
+  void SetVoiceLevel(float level) {
+    if (level < 0.0f) {
+      level = 0.0f;
+    } else if (level > 1.0f) {
+      level = 1.0f;
     }
-    jawOpening = opening;
-    jaw->SetOpening(opening);
+    voiceLevel = level;
   }
 
   void Update(float elapsedTime) {
 
     _updateAnimation(elapsedTime);
+
+    if (voiceLevel >= jawOpening) {
+      jawOpening = voiceLevel;
+    } else {
+      jawOpening -= JAW_RELEASE_PER_S * elapsedTime;
+      if (jawOpening < voiceLevel) jawOpening = voiceLevel;
+    }
+    jaw->SetOpening(jawOpening);
 
     // Set models matrices
 
@@ -93,6 +103,8 @@ private:
       Matrix4x4::Identity(); // Initialize with an identity matrix for no
                              // initial translation
 
+  static constexpr float JAW_RELEASE_PER_S = 6.0f; // full close in ~170 ms
+  float voiceLevel = 0.0f;
   float jawOpening = 0.0f; // 0.0f closed, 1.0f open
   float t = 0.0f;
   float currentAnimationDuration = 0.0f;

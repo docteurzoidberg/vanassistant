@@ -5,8 +5,11 @@
 #endif
 
 #include <DrzSerial.h>
+#include <DrzSam.h>
 #include <DrzEngine.h>
 #include <DrzEngine_PGE.h>
+
+#include "tts/SamMiniaudio.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/bind.h>
@@ -25,8 +28,7 @@ VanAssistantApp* app = nullptr;
 
 //emscripten exposes the Say function to the javascript
 bool Say(std::string text) {
-  //TODO
-  return false;
+  return DrzEngine::AppCommand(text);
 }
 
 int main(int argc, char* argv[]) {
@@ -43,6 +45,14 @@ int main(int argc, char* argv[]) {
   for(int i = 0; i < argc; i++) {
     if(std::string(argv[i]) == "--bauds") {
       serialBauds = std::stoi(argv[i+1]);
+    }
+  }
+  // --say "text": spoken once the app is set up, same path as the console
+  // (F1) command. Lets the TTS and the lip-sync be tried without a keyboard.
+  std::string sayAtStart = "";
+  for(int i = 0; i + 1 < argc; i++) {
+    if(std::string(argv[i]) == "--say") {
+      sayAtStart = argv[i+1];
     }
   }
 
@@ -67,12 +77,25 @@ int main(int argc, char* argv[]) {
     DrzSerial::Set(nullptr);
   }
 
+  //Text-to-speech: SAM through miniaudio. Init() only fails when not even
+  //miniaudio's null backend can be opened; the app then runs without a voice.
+  auto sam = std::make_unique<SamMiniaudio>();
+  if(sam->Init()) {
+    DrzSam::Set(sam.get());
+  } else {
+    DrzSam::Set(nullptr);
+  }
+
   app = new VanAssistantApp();
   
   DrzEngine::UseApp(app);
   
   //engine setup autodetects engine sub parts
   DrzEngine::Setup();  
+
+  if(!sayAtStart.empty()) {
+    DrzEngine::AppCommand(sayAtStart);
+  }
 
   drzenginepge->SetTitle("VanAssistant");
 

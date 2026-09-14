@@ -1,6 +1,7 @@
 #include <DrzEngine.h>
 #include <DrzGraphics.h>
 #include <DrzSerial.h>
+#include <DrzSam.h>
 
 #include "VanAssistantApp.h"
 
@@ -51,7 +52,7 @@ void VanAssistantApp::Setup() {
   //Create display pages
   menuPage = new PageMenu();
   roadPage = new PageRoad(); 
-  assistantPage = new PageAssistant();
+  assistantPage = new PageAssistant(DrzSam::Get());
   parkPage = new PagePark();
   //DisplayPage* settingsPage = new PageSettings();
   //DisplayPage* ... = new ...();
@@ -94,14 +95,14 @@ void VanAssistantApp::Update(float elapsedTime) {
 }
 
 
+// Console (F1) input, and --say on the command line: the text is spoken by
+// the assistant page.
 bool VanAssistantApp::Command(const std::string& command) {
-  std::cout << "VanAssistantApp::Command called" << std::endl;
   std::cout << "Command: " << command << std::endl;
-  //PageAssistant* assistantPage = (PageAssistant*) DisplayPageManager::GetPage("assistant");
-  //if(assistantPage != nullptr) {
-  //  return assistantPage->Say(command);
-  //}
-  return false;
+  if(assistantPage == nullptr) {
+    return false;
+  }
+  return assistantPage->Say(command);
 }
 
 bool VanAssistantApp::Data(const uint8_t* data, size_t size) {

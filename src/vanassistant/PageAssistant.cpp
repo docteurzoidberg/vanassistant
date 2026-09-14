@@ -1,12 +1,8 @@
 #include "PageAssistant.h"
 
-PageAssistant::PageAssistant(IDrzSam* sam) : sam(sam), DisplayPage("assistant") {
-  gfx = DrzGraphics::Get();
-  engine = DrzEngine::Get();
-  inputs = DrzInputs::Get();
-}
-
-PageAssistant::PageAssistant() : DisplayPage("assistant") {
+// sam may be null (no voice registered, bench tools): Say() then does
+// nothing and the mouth stays shut.
+PageAssistant::PageAssistant(IDrzSam* sam) : DisplayPage("assistant"), sam(sam) {
   gfx = DrzGraphics::Get();
   engine = DrzEngine::Get();
   inputs = DrzInputs::Get();
@@ -77,36 +73,10 @@ void PageAssistant::Load() {
   
 
 
-  //scout
-  //sceneScout3d->SetJawOpening(0.5f);
-
   //textanimator
   textAnimator = new TextAnimator("solidmono8", 0.1f, 1.5f, 0.5f, 8, 16, 4, gfx->GetScreenHeight() - 20, gfx->GetScreenWidth() - 8, 6, WHITE, true);
   textAnimator->QueueText("Hello, I am your assistant.");
   textAnimator->QueueText("I am here to help you.");
-  
-
-  //------------------------------------------
-  // TTS test code !
-  //------------------------------------------
-  //Say("Hello, I am your assistant.");
-
-  //MySam *sam = new MySam();
-  //if(!sam->Init()) {
-  //  std::cout << "Failed to initialize SAM" << std::endl;
-  //}
-  //std::string text1 = "Hello, I am your assistant.";
-  //std::string text2 = "I am here to help you.";
-  //std::string text3 = "Shall we play a game ?";
-  //Say(text1);
-
-  //!\\ as sam code runs on another thread. need to find a way to have a queue and a callback when next text is ready to be spoken
-
-  //Say(text2);
-  //Say(text3);
-  //-- end of TTS test code
-
-  
 }
 
 void PageAssistant::Activate(DisplayPage* lastPage) {
@@ -134,7 +104,8 @@ void PageAssistant::Update(float elapsedTime) {
     verticalTextAnimator->QueueText(nextLine);
   }
   
-  //starfield->Update(elapsedTime);
+  // Lip-sync: the jaw follows the level of the voice being played.
+  sceneScout3d->SetVoiceLevel(sam != nullptr ? sam->GetLevel() : 0.0f);
   sceneScout3d->Update(elapsedTime);
 }
 
@@ -159,16 +130,11 @@ void PageAssistant::Render() {
 }
 
 bool PageAssistant::Say(const std::string& text) {
-  textAnimator->QueueText(text);
-  return false;
-  //TODO
-  //return sam->Say(text);
-}
-
-//HELP NEEDED
-void PageAssistant::BeforeSayCallback() {
-  //Callback when TTS is about to say next text
-  //TODO
+  if(sam == nullptr) {
+    std::cout << "PageAssistant::Say: no voice" << std::endl;
+    return false;
+  }
+  return sam->Say(text);
 }
 
 void PageAssistant::ToggleDebug() {

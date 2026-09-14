@@ -23,7 +23,6 @@ class WidgetScoutScene3d : public SceneWidget {
       for(auto model : scout->GetModels()) {
         AddModel(model);
       }
-      scout->SetJawOpening(0.5f);
     }
 
     void Update(float fElapsedTime) override {
@@ -55,7 +54,7 @@ class WidgetScoutScene3d : public SceneWidget {
       SceneWidget::DbgPrevTriangle();
     }
 
-    void SetJawOpening(float opening) {
-      scout->SetJawOpening(opening);
+    void SetVoiceLevel(float level) {
+      scout->SetVoiceLevel(level);
     }
 };

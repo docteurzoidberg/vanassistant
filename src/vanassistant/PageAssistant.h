@@ -27,9 +27,8 @@ class PageAssistant : public DisplayPage {
 
 public:
 
+  /// sam may be null: the page then has no voice.
   PageAssistant(IDrzSam* sam);
-  
-  PageAssistant();
   void ReadInputs() override;
   ///Load assets, initialize variables, etc
   void Load() override;
@@ -45,8 +44,8 @@ public:
   * Render the assistant
   */
   void Render() override;
-  bool Say(const std::string& text) ;
-  void BeforeSayCallback();
+  /// Speak `text` through the TTS; the Scout's jaw follows the voice.
+  bool Say(const std::string& text);
   void ToggleDebug();
   void ToggleRenderMode();
   void ToggleFps();

@@ -410,8 +410,7 @@ class ScoutJawModel : public Model {
       SetupModel();
     }
 
-    //Set the current jaw angle
-    //map jaw opening to min and max angles
+    // 0 = shut (the mesh at rest), 1 = wide open. Driven by Scout every frame.
     void SetOpening(float opening) {
       if(opening < 0.0f) {
         opening = 0.0f;
@@ -419,45 +418,21 @@ class ScoutJawModel : public Model {
         opening = 1.0f;
       }
       this->opening = opening;
-      angle = opening * (maxAngle - minAngle) + minAngle;
-      SetAngle(angle);
     }
 
+    // Scout::Update() has just set rotationMatrix to the head's pose; hinge
+    // the jaw on top of it. The pipeline multiplies row vectors, so with
+    // CreateRotationMatrixX, y' = y cos a + z sin a: a negative angle pushes
+    // the front of the jaw (y > 0 is down, z < 0 is towards the camera)
+    // further down, which opens the mouth.
     void Update(float elapsedTime) override {
-
-      // Rotate the model
-      if(direction == 1) {
-        angle += 0.001f;
-      } else {
-        angle -= 0.001f;
-      }
-      
-      if(angle> maxAngle) {
-        direction = -1;
-      } else if (angle <= minAngle) {
-        direction = 1;
-      }
-
-      Matrix4x4 matRotX = Matrix4x4::CreateRotationMatrixX(angle); 
+      Matrix4x4 matRotX = Matrix4x4::CreateRotationMatrixX(-opening * OPEN_ANGLE);
       rotationMatrix = rotationMatrix * matRotX;
     }
 
   private:
-    int direction = 1;  //1 for increasing angle, -1 for decreasing angle
-    float opening = 0.5f;
-    float angle = M_PI;
-    float minAngle = -0.2f;
-    float maxAngle = 0.0f;
-
-    void SetAngle(float angle) {
-      if(angle > maxAngle) {
-        this->angle =  maxAngle;
-      } else if (angle < minAngle) {
-        this->angle = minAngle;
-      } else {
-        this->angle = angle;
-      }
-    }
+    static constexpr float OPEN_ANGLE = 0.25f; // radians, mouth wide open
+    float opening = 0.0f;
 };
 
 //3d face model including animated subparts

@@ -70,9 +70,11 @@ endif()
 file(GLOB VANSSISTANT_SOURCES src/vanassistant/*.cpp)
 list(APPEND SOURCES ${VANSSISTANT_SOURCES})
 
-# List Sam's (c) source files
-#file(GLOB SAM_SOURCES ${SAM_LIB_DIR}/src/*.c)
-#list(APPEND SOURCES ${SAM_SOURCES})
+# Text-to-speech: SAM's C sources plus the miniaudio player that turns them
+# into an IDrzSam. Kept out of src/vanassistant/ so the bench tools, which
+# compile the app sources without main.cpp, do not pull in audio.
+file(GLOB SAM_SOURCES ${SAM_LIB_DIR}/src/*.c)
+list(APPEND SOURCES ${SAM_SOURCES} src/tts/SamMiniaudio.cpp)
 
 # Set DRZENGINE library options to not build tests, examples, or documentation
 set(BUILD_PGEFBLIB OFF)

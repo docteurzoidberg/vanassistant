@@ -23,6 +23,41 @@ d'environnement personnel (dotfiles, PATH…).
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
 ### Ajouté
+- **TTS SAM câblé + lip-sync du Scout** (non validé visuellement — checkpoint
+  `71852c9` ici, `4c29334` dans drzengine) :
+  - `src/tts/SamMiniaudio.{h,cpp}` : `IDrzSam` sur `lib/sam` (enfin compilé,
+    `CMakeLists.txt`) + miniaudio (u8 mono 22 050 Hz). `Say()` synthétise dans
+    le thread appelant (quelques ms) et empile les échantillons dans une file
+    que le callback audio vide ; plusieurs `Say()` s'enchaînent ; le buffer
+    `malloc` de `SAMMain()` est libéré après copie ; texte non-ASCII → espace.
+    Sans backend son, miniaudio retombe sur son device `Null` qui consomme la
+    file en temps réel : `IsSpeaking()`/`GetLevel()` et donc la bouche
+    fonctionnent même muets (cas du Pi aujourd'hui, `docs/audio-pi.md`).
+    Hors de `src/vanassistant/` pour que `widgetbench` ne l'embarque pas.
+  - `main.cpp` : instancie `SamMiniaudio`, `DrzSam::Set()` ; option
+    `--say "texte"` (parlé après `Setup()`, même chemin que la console) ; le
+    binding emscripten `Say()` passe par `DrzEngine::AppCommand()`.
+  - `VanAssistantApp::Command()` (console PGE, F1) → `PageAssistant::Say()`
+    → `IDrzSam::Say()`. `PageAssistant` n'a plus qu'un ctor `(IDrzSam*)`,
+    nullable (bench) ; `BeforeSayCallback()` et le vieux code de test `MySam`
+    supprimés.
+  - Lip-sync : `PageAssistant::Update()` passe `sam->GetLevel()` (pic des
+    40 ms à venir, normalisé) à `Scout::SetVoiceLevel()` ; la mâchoire suit
+    instantanément à l'ouverture et se referme à 6/s.
+
+### Corrigé
+- La page sous la console PGE (F1) réagissait aux lettres tapées dedans (et un
+  « q » quittait l'app) — corrigé côté moteur (`DrzEngine_PGE::GetKey()` rend
+  un bouton inactif tant que la console est ouverte, voir le changelog de
+  drzengine).
+- `ScoutJawModel` : le mapping de `SetOpening()` était inversé (0 donnait
+  l'angle -0,2 rad, qui **ouvre** la bouche — pipeline en vecteurs-ligne,
+  `y' = y·cos a + z·sin a`, +y vers le bas) et `Update()` faisait osciller la
+  mâchoire toute seule de ±0,001 rad/frame (dépendant du framerate), ce qui
+  masquait l'inversion. Désormais 0 = mesh au repos (fermée), 1 = -0,25 rad
+  (grande ouverte), aucune animation propre.
+
+### Ajouté
 - **`docs/audio-pi.md`** — état des lieux du TTS SAM + miniaudio sur le
   Raspberry Pi Zero W, référencé depuis le prompt (§1, §4, §12, §13),
   `CLAUDE.md` et le README. Contenu : ce qui existe dans le code (interface
