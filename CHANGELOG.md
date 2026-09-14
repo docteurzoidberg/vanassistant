@@ -68,6 +68,11 @@ d'environnement personnel (dotfiles, PATH…).
     `strnlen`, le texte n'étant pas forcément terminé par NUL sur le fil.
     Avec la console, c'est la seule source de parole : plus aucun texte codé
     en dur. Protocole v1 uniquement ; la version CAN reste au plan.
+  - Au repos, la bouche du Scout n'est pas fermée : elle erre doucement, au
+    hasard, entre 5 % et 20 % d'ouverture (`Scout::_updateIdleJaw()`,
+    `IDLE_JAW_MIN/MAX`, un déplacement lissé de 0,4 à 1,2 s à chaque fois) —
+    l'esprit de l'ancienne oscillation, en bien plus discret et basé sur le
+    temps. La voix prend le dessus dès qu'elle ouvre plus que l'errance.
   - Lip-sync : `PageAssistant::Update()` passe `sam->GetLevel()` (pic des
     40 ms à venir, normalisé) à `Scout::SetVoiceLevel()` ; la mâchoire suit
     instantanément à l'ouverture et se referme à 6/s.
@@ -130,6 +135,39 @@ d'environnement personnel (dotfiles, PATH…).
   du code (TTS non câblé, série partiellement décodée, `S01a_vanassistant`
   sans `--serial`, page `settings` inexistante, bugs des cibles `deploy`).
 
+- **Revue de code de l'app (2026-09-14) → deux plans de suivi**, sans
+  modification de code :
+  - `docs/plan_bugfixes.md` : 13 bugs (B1-B13) avec fichier:ligne, symptôme,
+    preuve, correctif et méthode de validation, répartis en lots A (image
+    inchangée, `--verify`), B (rendu modifié, validation visuelle) et C
+    (série, règle 3). Deux confirmés : `AsmText::GetLine` lit hors tampon sur
+    les lignes ne contenant que des espaces (ASan, `AsmText.h:53`) ; le trip
+    du compteur, accumulé en `float` et tronqué (`tripDistance*10`), affiche
+    une valeur fausse dès la 24ᵉ incrémentation (`DistanceWidget.h:217`,
+    `PageRoad.cpp:127`). Les autres à la lecture : `backTimer` en `uint8_t`
+    (`PageMenu`), machine à états d'`AnimatedDigitalCounter`, cap 360,0 du
+    compas, jauge sans clamp, `memcpy` série sans garde de longueur, yeux du
+    Scout qui écrasent la pose de la tête, animation de tête saturée à
+    0,03° (à trancher), double `Load()` latent de `WidgetScoutScene3d`,
+    angles non bornés, log stdout par frame, couleur ignorée.
+  - `docs/plan_refacto.md` : code mort (`speedmask.h` : 404 Ko de source et
+    101 Ko de rodata pour un sprite jamais dessiné, 3 sprites et 8 fontes
+    non inclus, `TextAnimator.h`, `WidgetMenuItem.h`/`WidgetSpeed.h` à
+    include cassé, `Road.h`, `PagePark.cpp` vide, membres et fonctions
+    inutilisés) ; avertissements `-Wall -Wextra` (24 `-Wreorder`,
+    8 `-Wsign-compare`, 4 `-Wmissing-field-initializers`,
+    2 `-Wclass-memaccess`) ; structure (`PageAssistant` n'enregistre pas ses
+    widgets → `widgetbench` ne ventile rien, wrappers vides des `Scene3d`,
+    `gfx` redéclaré dans 4 widgets, convention `Clear(BLACK)`) ; lisibilité
+    (membres du menu nommés à l'envers de leur libellé, ctors à 13
+    paramètres, 3 copies des animateurs texte, `#define` et `320/240` en
+    dur, `using namespace` dans tous les headers) ; refactos à gain
+    (template pour `SerialProtocol`, `Periodic` pour 7 compteurs, table des
+    8 voyants, RNG du Scout, `unique_ptr`, CMake dédupliqué et `-O2` forcé
+    en Debug) ; note C++20 sur les initialiseurs désignés.
+  Ordre d'exécution et règles (checkpoint, `--verify`, règle 3) dans chaque
+  plan ; `CLAUDE.md` et le prompt y renvoient.
+
 ### Modifié
 - **Documentation et prompts réalignés sur le code** (audit du 2026-09-14,
   doc seulement — les bugs de code relevés ne sont pas corrigés) :
@@ -181,6 +219,18 @@ d'environnement personnel (dotfiles, PATH…).
     working tree » retirés, `GetPixelBuffer()` documenté dans l'architecture,
     baseline perf périmée remplacée par le même historique, état 0.1.0 et
     renvoi au plan CAN.
+- **Docs réalignées sur le TTS câblé** (elles décrivaient encore l'état
+  d'avant `e1899f0`) : `CLAUDE.md` « État du code » (SAM compilé,
+  `src/tts/SamMiniaudio`, chemins d'entrée console/`--say`/`J7_SAY_TEXT`,
+  lip-sync et sous-titre, backend `Null` sur le Pi) ; prompt projet §1, §4
+  (arborescence : `src/tts/`, les deux plans), §6 (seul `J7_SAY_TEXT` est
+  traité), §12 (où vit SAM et pourquoi hors de `src/vanassistant/`) ;
+  `docs/audio-pi.md` résumé, tableau §1 (ligne `SamMiniaudio`, `IDrzSam`
+  complet, `lib/sam` compilé, miniaudio compilé) et §5 étapes 1-3 barrées
+  avec ce qui a été fait à la place (la copie de SAM retenue est `lib/sam`,
+  pas celle de la démo ; file + `GetCurrentText()`/`Hold()` au lieu d'un
+  callback) ; `README.md` section « Text-to-speech (SAM) » (`--say`, console
+  F1, backend `Null` sur le Pi) à la place de « SAM is not compiled ».
 - Page menu : le compte à rebours `BACK IN n` est centré horizontalement
   (`src/vanassistant/PageMenu.cpp`), via `GetTextBounds` comme les autres
   widgets, au lieu d'être collé en haut à gauche.

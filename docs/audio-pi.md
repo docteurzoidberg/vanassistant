@@ -7,18 +7,21 @@ sous `qemu-arm-static` contre le rootfs généré). Référencé depuis
 
 **Résumé** : SAM synthétise sur ARM sans rien changer ; miniaudio compile et
 tourne mais tombe sur son backend `Null` (silencieux) parce que l'image n'a
-pas `libasound.so.2`. Rien n'est câblé dans l'app. Le blocage principal est
-une décision matérielle : le Zero W n'a pas de sortie audio.
+pas `libasound.so.2`. Le TTS est **câblé dans l'app depuis le 2026-09-14**
+(`src/tts/SamMiniaudio`, §1) : sur le Pi la bouche du Scout bouge et le
+sous-titre défile, mais rien ne sort. Le blocage restant est une décision
+matérielle : le Zero W n'a pas de sortie audio (§4).
 
 ## 1. Ce qui existe dans le code
 
 | Où | Quoi | État |
 | --- | --- | --- |
-| `drzengine/include/IDrzSam.h` | `virtual bool Say(std::string) = 0;` | interface seule, aucune implémentation dans le moteur |
-| `drzengine/include/DrzSam.h` | singleton `DrzSam::Get()/Set()` | jamais appelé |
-| `src/vanassistant/PageAssistant.{h,cpp}` | ctor `PageAssistant(IDrzSam*)`, membre `sam`, `Say()`, `BeforeSayCallback()` | `VanAssistantApp.cpp` utilise le ctor **sans argument** → `sam` non initialisé ; `Say()` ne fait que `textAnimator->QueueText()` et retourne `false` ; `BeforeSayCallback()` vide (« HELP NEEDED ») |
-| `lib/sam/src/*.c` + `include/sam/*.h` | port SAM « C++-friendly » (`extern "C"`, `unsigned char*`) | **non compilé** (`CMakeLists.txt` l. 74-75 commentées) ; `CMakeLists.txt` l. 53 ajoute `lib/sam/include` à l'include path, dossier inexistant |
-| `include/miniaudio.h` | v0.11.21 (2023-11) | jamais compilé (`MINIAUDIO_IMPLEMENTATION` défini nulle part) |
+| `drzengine/include/IDrzSam.h` | `Say()`, `IsSpeaking()`, `GetLevel()`, `GetCurrentText()`, `GetUtteranceId()`, `Hold()` | interface seule ; l'implémentation est dans l'app (ci-dessous) |
+| `drzengine/include/DrzSam.h` | singleton `DrzSam::Get()/Set()` | `main.cpp` enregistre `SamMiniaudio` (ou `nullptr` si même le backend `Null` échoue) |
+| `src/tts/SamMiniaudio.{h,cpp}` | **implémentation `IDrzSam`** : SAM synthétise dans le thread appelant, file de phrases (`std::deque`) vidée par le callback miniaudio (u8 mono 22 050 Hz), 150 ms de silence entre phrases, `GetLevel()` = pic sur 40 ms en avance de lecture, `Hold()` = bail de 500 ms | câblé le 2026-09-14 (`e1899f0`, `f5e798c`, `3cf4fe7`) ; hors de `src/vanassistant/` pour que `widgetbench` (GLOB) ne l'embarque pas ; **non validé sur la cible** (backend `Null`, §2) |
+| `src/vanassistant/PageAssistant.{h,cpp}` | ctor `PageAssistant(IDrzSam*)` (nullable), `Say()` | `Say()` → `IDrzSam::Say()` ; la mâchoire du Scout suit `GetLevel()`, le sous-titre `TTSTextAnimator` suit `GetCurrentText()`/`GetUtteranceId()` et retient la voix par `Hold()` jusqu'à ce qu'il soit tapé et lu ; `BeforeSayCallback()` supprimé |
+| `lib/sam/src/*.c` + `include/sam/*.h` | port SAM « C++-friendly » (`extern "C"`, `unsigned char*`) | **compilé** dans l'exécutable (`CMakeLists.txt`, `SAM_SOURCES`) ; `SamMiniaudio.cpp` définit le `int debug` attendu par la lib ; `lib/sam/include` reste dans `include_directories` sans exister (inoffensif) |
+| `include/miniaudio.h` | v0.11.21 (2023-11) | `MINIAUDIO_IMPLEMENTATION` dans `SamMiniaudio.cpp` ; `-ldl` ajouté par plateforme dans le CMake |
 | `test_projects/test_samminiaudio/` | **démo standalone qui parle** (commit `2b9a0f5`, 2025-08-03) : `Drz_Miniaudio_Sam.h` implémente `drz::IDrzSam::Say()`, PGE + touche ESPACE | sa propre copie de SAM (signatures `char*`, `EnableDebug()`) et miniaudio v0.11.22 — **diverge fortement** de `lib/sam` (plusieurs milliers de lignes, pas que du formatage) |
 | `samlibs/` | SAM upstream (`SAM-master`) et `ESP8266SAM-master` | référence, jamais compilés dans l'app |
 
@@ -139,21 +142,19 @@ et le device trouvés par miniaudio. Attendu après §4.1-4.3 : `backend: ALSA`,
 
 ## 5. Intégration côté app (à faire, dans l'ordre)
 
-1. **Une seule copie de SAM.** Celle de `test_projects/test_samminiaudio/sam/`
-   est la seule validée ; `lib/sam` + `include/sam` sont l'ancienne tentative
-   (à supprimer ou à réaligner). Même chose pour `miniaudio.h` (0.11.21 dans
-   `include/`, 0.11.22 dans la démo).
-2. **Où vit `Drz_Miniaudio_Sam`.** Le README de drzengine dit « provided by
-   the app ». Une implémentation dans l'app + un `IDrzSam` nul pour les
-   cibles sans audio (`WASM`, `WIN`, X11 sans carte son) évite de propager
-   miniaudio dans le moteur. Injecter via `DrzSam::Set()` et le ctor
-   `PageAssistant(IDrzSam*)` (le ctor sans argument disparaît).
-3. **File d'attente + callback** (la note dans `PageAssistant.cpp` l. 103).
-   La démo lance un thread détaché par `Say()` avec un état global : deux
-   `Say()` successifs se marchent dessus. Il faut un thread audio unique qui
-   dépile une file, et un callback vers `PageAssistant::BeforeSayCallback()`
-   pour synchroniser le `VerticalTextAnimator` avec la voix (le texte doit
-   défiler quand la phrase commence, pas quand elle est mise en file).
+1. ~~**Une seule copie de SAM.**~~ Tranché le 2026-09-14 dans l'autre sens
+   que prévu : c'est `lib/sam` + `include/sam` qui est compilé et qui parle
+   (desktop). La copie de `test_projects/test_samminiaudio/sam/` et son
+   miniaudio 0.11.22 restent comme démo historique ; à supprimer un jour
+   pour ne pas retomber dessus.
+2. ~~**Où vit `Drz_Miniaudio_Sam`.**~~ Fait : `src/tts/SamMiniaudio`, dans
+   l'app, injecté par `DrzSam::Set()` et le ctor `PageAssistant(IDrzSam*)`
+   (nullable, ce qui tient lieu d'`IDrzSam` nul pour les bancs).
+3. ~~**File d'attente + callback.**~~ Fait, sans callback : `SamMiniaudio`
+   tient une file vidée par l'unique callback audio (jamais de thread par
+   `Say()`), et le sous-titre lit la phrase en cours par
+   `GetCurrentText()`/`GetUtteranceId()` puis retient la voix par `Hold()`
+   tant qu'elle n'est pas tapée et lue (`TTSTextAnimator`).
 4. ~~`J7_SAY_TEXT` → `Say()`~~ fait le 2026-09-14 sur le protocole v1
    (`VanAssistantApp::ProcessJ7SayTextPacketData()`). La version CAN
    (`docs/plan-migration-canbus.md`, décision D7 « Texte TTS », flag

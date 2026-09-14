@@ -78,11 +78,17 @@ les règles de travail et les renvois.
 
 ## État du code à connaître
 
-- **TTS SAM : non câblé.** `lib/sam` n'est pas compilé (sources commentées
-  dans `CMakeLists.txt`), aucun `IDrzSam` n'est instancié,
-  `PageAssistant::Say` ne fait que `QueueText` sur l'animateur. Ne pas le
-  présenter comme fonctionnel. État des lieux, vérification ARM et prérequis
-  Buildroot (alsa-lib, `dtparam=audio=on`, modules, sortie physique) :
+- **TTS SAM : câblé, validation sur cible à faire** (depuis 2026-09-14,
+  `e1899f0`…`3cf4fe7`). `lib/sam` est compilé, `src/tts/SamMiniaudio.{h,cpp}`
+  implémente `IDrzSam` (miniaudio, u8 mono 22 050 Hz, file de phrases vidée
+  par le callback audio), `main.cpp` l'enregistre par `DrzSam::Set()`.
+  Chemins d'entrée : console PGE (F1), `--say "texte"`, paquet `J7_SAY_TEXT`
+  → `PageAssistant::Say()` → `IDrzSam::Say()`. La mâchoire du Scout suit
+  `GetLevel()`, le sous-titre (`TTSTextAnimator`) suit `GetCurrentText()` et
+  retient la voix (`Hold()`). Hors de `src/vanassistant/` pour que les bancs
+  ne l'embarquent pas (`IDrzSam*` nul → page muette). Sur le Pi l'image n'a
+  pas encore `libasound` : miniaudio tombe sur son backend `Null`, la bouche
+  bouge mais rien ne sort — prérequis Buildroot et sortie physique dans
   `docs/audio-pi.md`.
 - **Série : partiellement décodé.** `SerialProtocol::ReadSerial()` ne
   dispatche que `J7_IMU`, `J7_SAY_TEXT`, `J7_DASHBOARD` ; les cinq handlers de
@@ -96,3 +102,8 @@ les règles de travail et les renvois.
 - Les cibles CMake `deploy` (`PI_FB` / `PI_X11`) passent le port série en
   positionnel alors que `main.cpp` n'accepte que `--serial` / `--bauds`, et
   `PI_X11` copie le binaire `pi_fb` — bugs connus, non corrigés.
+- **Revue de code du 2026-09-14** : bugs identifiés (avec preuve, correctif
+  et méthode de validation, par lots) dans `docs/plan_bugfixes.md` ; code
+  mort, avertissements, lisibilité et refactos dans `docs/plan_refacto.md`.
+  Les deux tiennent un tableau « Progression » et un journal : les mettre à
+  jour à chaque correctif appliqué, et y noter les décisions (B7b, B9, R5.1).

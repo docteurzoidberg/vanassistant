@@ -11,9 +11,10 @@ description: Contexte complet pour travailler sur le projet VanAssistant (applic
 VanAssistant est une application embarquée d'assistance pour un van aménagé.
 Elle affiche plusieurs pages (menu, road/dashboard, assistant animé, park) sur
 un petit écran (résolution native 320×240), reçoit des données via port série
-(dashboard du van, IMU, capteurs Victron) et doit à terme vocaliser du texte
-via SAM (TTS — **prévu, pas câblé** : `lib/sam` n'est pas compilé, voir §12
-et `docs/audio-pi.md` pour l'état des lieux audio sur le Pi).
+(dashboard du van, IMU, capteurs Victron) et vocalise du texte via SAM
+(TTS câblé depuis 2026-09-14 : `src/tts/SamMiniaudio` sur miniaudio, voir
+§12 ; sur le Pi le son n'est pas encore audible, prérequis dans
+`docs/audio-pi.md`).
 Cible principale : un Raspberry Pi Zero (framebuffer direct) ou Buildroot
 minimal. Cibles secondaires : desktop Linux (X11), Windows, WebAssembly.
 
@@ -79,9 +80,12 @@ Sur WASM la sortie est `vanassistant.html`.
 ├── CHANGELOG.md                # Journal des modifs, par session (règle dans CLAUDE.md)
 ├── docs/
 │   ├── audio-pi.md             # Audio sur le Pi Zero W : SAM + miniaudio, chaîne ALSA, sortie physique
-│   └── plan-migration-canbus.md  # Plan « VA-Bus v2 » (série → CAN), planification seule
+│   ├── plan-migration-canbus.md  # Plan « VA-Bus v2 » (série → CAN), planification seule
+│   ├── plan_bugfixes.md        # Revue 2026-09-14 : bugs à corriger, par lot
+│   └── plan_refacto.md         # Revue 2026-09-14 : code mort, lisibilité, refactos
 ├── src/
-│   ├── main.cpp                # Point d'entrée (setup engine + app + serial CLI)
+│   ├── main.cpp                # Point d'entrée (engine + serial + TTS + app, options --serial/--bauds/--say)
+│   ├── tts/SamMiniaudio.{h,cpp}  # IDrzSam : SAM + miniaudio (hors vanassistant/ : les bancs ne l'embarquent pas)
 │   └── vanassistant/
 │       ├── VanAssistantApp.{h,cpp}   # IDrzEngineApp — crée les pages, route série
 │       ├── SerialProtocol.h          # Protocole binaire J7 + Victron
@@ -191,10 +195,10 @@ Le récepteur est `VanAssistantApp` (implémente `ISerialProtocolReceiver`).
   `J7_DASHBOARD`. Les deux types Victron ont un struct et une méthode
   `Process…` mais **aucun `case`** — et leurs `std::string` ne sont pas
   sérialisables par `memcpy`. Jamais fonctionnels.
-- Les cinq handlers de `VanAssistantApp` sont `//TODO` : à câbler vers les
-  pages (dashboard → PageRoad, IMU → animation Scout, TTS →
-  `PageAssistant::Say`, qui aujourd'hui ne fait que `QueueText` sur
-  l'animateur de texte).
+- Quatre des cinq handlers de `VanAssistantApp` sont `//TODO` : à câbler
+  vers les pages (dashboard → PageRoad, IMU → animation Scout). Seul
+  `ProcessJ7SayTextPacketData` fait quelque chose : `PageAssistant::Say()` →
+  `IDrzSam::Say()` (voix + sous-titre + lip-sync).
 - Pas de framing ni de CRC : un `read()` est supposé rendre un paquet entier.
 - Les firmwares `embedded/` ont **leur propre copie** du protocole, divergente
   de celle-ci (voir §14).
@@ -372,16 +376,22 @@ Buildroot : arbre déjà buildé au moins une fois pour disposer du toolchainfil
   `PI_FB` et `BUILDROOT` (`WASM` passe par `-sUSE_LIBPNG=1` ; `WIN` et
   `LINUX_FB` ne l'appellent pas). Depuis que `drzenginepgefb` déclare
   lui-même sa dépendance PNG, ces appels sont redondants mais inoffensifs.
-- SAM (TTS) : `SAM_LIB_DIR` est sur le chemin d'include, mais ses sources
-  sont commentées dans le CMake et aucun `IDrzSam` n'est instancié — le TTS
-  n'est pas câblé. Deux copies divergentes de SAM coexistent (`lib/sam` et
-  `test_projects/test_samminiaudio/sam`, seule la seconde est validée) ; ce
-  qui existe, ce qui a été vérifié sur ARM et ce qui manque sur la cible sont
+- SAM (TTS) : `lib/sam/src/*.c` (headers `include/sam/`) est compilé dans
+  l'exécutable et `src/tts/SamMiniaudio` l'expose en `IDrzSam` (enregistré
+  par `DrzSam::Set()` dans `main.cpp` ; `nullptr` dans les bancs → page
+  muette). Les sources `.c` et miniaudio (`MINIAUDIO_IMPLEMENTATION` dans
+  `SamMiniaudio.cpp`) sont volontairement hors de `src/vanassistant/` que
+  `widgetbench` compile par `GLOB`. SAM garde tout son état en globales :
+  `Say()` toujours depuis le thread moteur. `test_projects/test_samminiaudio/`
+  garde sa propre copie divergente de SAM (démo historique, pas celle de
+  l'app). `SAM_LIB_DIR/include` dans `include_directories` n'existe pas
+  (inoffensif). Ce qui manque sur la cible pour entendre quelque chose est
   dans `docs/audio-pi.md`. `FBGRAPHICS_LIB_DIR` (`lib/fb`) pointe vers un
   dossier qui n'existe plus : variable morte, le framebuffer vient de
   drzengine.
-- Les handlers de paquets série (`ProcessJ7*`, `ProcessVictron*`) sont vides —
-  toute nouvelle donnée à afficher passe forcément par un câblage vers la page.
+- Les handlers de paquets série (`ProcessJ7*`, `ProcessVictron*`) sont vides
+  sauf `J7_SAY_TEXT` — toute nouvelle donnée à afficher passe forcément par un
+  câblage vers la page.
 - Les tests dans `test_projects/` sont indépendants (chacun son CMake), ce ne
   sont pas des tests unitaires du projet principal.
 - Il n'existe pas de framework de tests unitaires — la validation se fait par

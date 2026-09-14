@@ -57,6 +57,7 @@ public:
   void Update(float elapsedTime) {
 
     _updateAnimation(elapsedTime);
+    _updateIdleJaw(elapsedTime);
 
     if (voiceLevel >= jawOpening) {
       jawOpening = voiceLevel;
@@ -64,7 +65,9 @@ public:
       jawOpening -= JAW_RELEASE_PER_S * elapsedTime;
       if (jawOpening < voiceLevel) jawOpening = voiceLevel;
     }
-    jaw->SetOpening(jawOpening);
+    // The voice takes over whenever it opens the mouth wider than the idle
+    // wander does; between syllables it falls back to the wander, never shut.
+    jaw->SetOpening(jawOpening > idleJawOpening ? jawOpening : idleJawOpening);
 
     // Set models matrices
 
@@ -106,6 +109,16 @@ private:
   static constexpr float JAW_RELEASE_PER_S = 6.0f; // full close in ~170 ms
   float voiceLevel = 0.0f;
   float jawOpening = 0.0f; // 0.0f closed, 1.0f open
+
+  // Idle: the mouth stays slightly open and wanders a little, at random,
+  // between IDLE_JAW_MIN and IDLE_JAW_MAX (the voice goes up to 1).
+  static constexpr float IDLE_JAW_MIN = 0.05f;
+  static constexpr float IDLE_JAW_MAX = 0.20f;
+  float idleJawOpening = 0.12f;
+  float idleJawFrom = 0.12f;
+  float idleJawTo = 0.12f;
+  float idleJawT = 1.0f;        // 0..1 along the current move
+  float idleJawDuration = 1.0f; // seconds for the current move
   float t = 0.0f;
   float currentAnimationDuration = 0.0f;
 
@@ -118,6 +131,21 @@ private:
   void InitializeRandomGenerator() {
     std::random_device rd;
     generator.seed(rd());
+  }
+
+  // Eases towards a random opening in [IDLE_JAW_MIN, IDLE_JAW_MAX], then
+  // picks another one; each move takes 0.4 to 1.2 s.
+  void _updateIdleJaw(float elapsedTime) {
+    if (idleJawT >= 1.0f) {
+      idleJawFrom = idleJawTo;
+      idleJawTo = std::uniform_real_distribution<float>(IDLE_JAW_MIN, IDLE_JAW_MAX)(generator);
+      idleJawDuration = std::uniform_real_distribution<float>(0.4f, 1.2f)(generator);
+      idleJawT = 0.0f;
+    }
+    idleJawT += elapsedTime / idleJawDuration;
+    if (idleJawT > 1.0f) idleJawT = 1.0f;
+    const float smooth = idleJawT * idleJawT * (3.0f - 2.0f * idleJawT);
+    idleJawOpening = idleJawFrom + (idleJawTo - idleJawFrom) * smooth;
   }
 
   void _clamp(float &target, float deltaMax) {

@@ -235,10 +235,15 @@ Adafruit GFX font format, from a TTF, with the tools build above:
 Drop the header in `src/vanassistant/fonts/` and load it with
 `gfx->LoadFont("name", const_cast<font*>(&Name))` in `VanAssistantApp::Setup()`.
 
-# Tinker with sam lib locally
+# Text-to-speech (SAM)
 
-SAM is not compiled into the app yet (its sources are commented out in
-`CMakeLists.txt`); the upstream copy can be tried on its own:
+`lib/sam` is compiled into the app and played through miniaudio
+(`src/tts/SamMiniaudio.{h,cpp}`). Try it without a keyboard with
+`./build/vanassistant.linux_x11 --say "Hello, I am your assistant."`, or type
+a sentence in the PGE console (F1). On the Pi the image has no ALSA yet, so
+miniaudio falls back to its `Null` backend: the Scout's mouth moves but
+nothing is heard (`docs/audio-pi.md`). The upstream copy can still be tried
+on its own:
 
 ```bash
 cd samlibs/SAM-master
