@@ -40,6 +40,7 @@
 | B11 | Angles non bornés (`J7`, `RoadWidget`)                 | basse    | A   | ⏳ à faire |
 | B12 | `VerticalTextAnimator` : log stdout à chaque frame     | basse    | A   | ⏳ à faire |
 | B13 | `TTSTextAnimator` : couleur `col` ignorée pour le texte| basse    | A   | ⏳ à faire |
+| B14 | Sprites à transparence dessinés en `NORMAL` : carrés blancs sur le framebuffer (flèche boussole, icônes Σ / ») | haute (cible) | B | 🔧 appliqué 2026-09-15, validé sous QEMU, à valider sur le Pi |
 
 Légende : ⏳ à faire · ⏳ décision (attend l'utilisateur) · 🔧 appliqué (en
 attente de validation visuelle) · ✅ validé · ❌ abandonné (motif au journal).
@@ -274,6 +275,33 @@ Lots :
 
 ---
 
+### B14 — Sprites à transparence dessinés en `NORMAL` : visibles sur le framebuffer
+
+- **Où** : `CompassWidget.h` (`DrawArrow`, `DrawDirection`),
+  `DistanceWidget.h` (`Render`, `distanceBackSprite`). Signalé par
+  l'utilisateur sur le Pi (`PI_FB`) le 2026-09-15.
+- **Symptôme** : carré blanc autour de la flèche de cap, boîtes blanches
+  autour des icônes Σ (total) et » (parcours). Invisible sous X11.
+- **Cause** : `compassarrow.h` (2 906 pixels `0xFFFFFF00`), `compassdir.h`,
+  `distanceback2.h` (206) ont des pixels **blancs à alpha 0**, dessinés en
+  mode `NORMAL`, qui copie RGBA tel quel dans le draw target. Les backends
+  GL de PGE compositent le calque sur du noir (`GL_BLEND`) et cachent ces
+  pixels ; `LinuxFBGRenderer::DisplayFrame()` convertit RGB et ignore
+  l'alpha. Preuve : dump `widgetbench --page road` → 1 069 pixels à alpha 0
+  dont 319 blancs, tous dans ces deux zones ; aucun sur `menu | park`.
+- **Correctif** : `SetPaintMode(Mode::MASK)` autour des trois tracés (les
+  sprites n'ont que des alphas 0 ou 255 : `MASK` donne exactement l'image
+  X11, et laisse en plus le fond — les étoiles — sous les pixels
+  transparents, que `NORMAL` écrasait en noir). Draw target désormais
+  opaque sur `road`.
+- **Garde-fou** : `widgetbench` signale désormais les pixels à alpha < 255
+  du draw target par page (`! N pixels with alpha < 255 …`) : ce bug se voit
+  sur x86 sans le Pi.
+- **Validation** : `--verify road` change (l'alpha des 1 069 pixels et 54
+  pixels d'étoiles réapparus sur 8 frames — seule différence avec l'ancien
+  rendu composité) ; capture QEMU `bcm2708_fb` : flèche et icônes propres.
+  Visuel sur le Pi à faire.
+
 ## Lot C — série (règle 3 : sur feu vert seulement)
 
 ### B7b — `SerialProtocol::ReadSerial` : `memcpy` sans vérifier la longueur
@@ -309,4 +337,5 @@ Lots :
 
 | Date       | Entrée                                                                 |
 | ---------- | ---------------------------------------------------------------------- |
+| 2026-09-15 | B14 ajouté (signalé sur le Pi) et appliqué : `MASK` sur la flèche/direction de la boussole et le fond du widget distance ; contrôle d'opacité ajouté à `widgetbench`. Checkpoint `6e6f8f0` (drzengine `fd1da66`) avant le correctif. |
 | 2026-09-14 | Plan créé à partir de la revue de code. B1 et B2 reproduits ; les autres constatés à la lecture. Docs `CLAUDE.md`, prompt projet et `docs/audio-pi.md` mises à jour sur l'état du TTS (câblé). |

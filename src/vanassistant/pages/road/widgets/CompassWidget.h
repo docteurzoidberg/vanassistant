@@ -86,10 +86,16 @@ class CompassWidget : public Widget {
     const int compassHeadingWidgetX = 20;
     const int compassHeadingWidgetY = 2;
 
+    // The arrow and direction sheets have transparent pixels (alpha 0, some
+    // of them white): MASK skips them. NORMAL would copy them into the draw
+    // target, where the framebuffer backend shows their RGB -- only the GL
+    // backends hide alpha-0 pixels by compositing the layer over black.
     void DrawArrow() {
       int spriteIndex = (int)(((heading-360.0f)/360.0f)*16);
       vi2d spriteSheetPos = {spriteIndex*compassArrowSize.x,0};
+      gfx->SetPaintMode(Mode::MASK);
       gfx->DrawPartialSprite({screenX+compassArrowWidgetX, screenY+compassArrowWidgetY}, compassArrowSpriteSheet, spriteSheetPos, compassArrowSize);
+      gfx->SetPaintMode(Mode::NORMAL);
     }
 
     void DrawCompassBar() {
@@ -113,7 +119,9 @@ class CompassWidget : public Widget {
     void DrawDirection() {
       int dirIndex = (int)(((heading-360.0f)/360.0f)*8);
       vi2d spriteSheetPos = {dirIndex*compassDirSize.x,0};
+      gfx->SetPaintMode(Mode::MASK);
       gfx->DrawPartialSprite({screenX+compassDirWidgetX, screenY+compassDirWidgetY}, compassDirSpriteSheet, spriteSheetPos, compassDirSize);
+      gfx->SetPaintMode(Mode::NORMAL);
     }
 
     std::string headingText;

@@ -35,6 +35,12 @@ cmake -S tools/widget-bench -B tools/build.widgetbench     # une fois
 cmake --build tools/build.widgetbench -j$(nproc)            # -> tools/widgetbench
 ```
 
+Une ligne `! N pixels with alpha < 255 in the last frame` sous une page
+signale un sprite à transparence dessiné en mode `NORMAL` : invisible sous
+X11 (GL composite sur du noir), **carrés visibles sur le framebuffer du Pi**
+(bug B14 de `docs/plan_bugfixes.md`). À corriger dans le widget (`MASK` ou
+`ALPHA`), jamais en ignorant l'avertissement.
+
 Pour le Pi : `-DBENCH_FB=ON` (saveur framebuffer, sans X11/GL — même code 2D
 que l'app sur la cible) et `-DBENCH_OUTPUT_DIR=…` pour ne pas écraser le
 binaire x86 ; `va_qemu.sh build-bench` le fait avec la toolchain Buildroot et

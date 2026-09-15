@@ -43,6 +43,10 @@ d'environnement personnel (dotfiles, PATH…).
   si l'app n'a pas trouvé le clavier. Skill et `/qemu-fb` (drzengine) mis à
   jour.
 
+- `widgetbench` signale les pixels non opaques du draw target
+  (`! N pixels with alpha < 255 …` par page, total en fin de run) : c'est la
+  signature du bug B14 (sprite à transparence en mode `NORMAL`), invisible
+  sous X11 et visible sur le framebuffer — désormais détecté sur x86.
 - **Bancs de mesure pour le Pi (lot 0 du plan PI_FB, points 0.2 et 0.3)** :
   - `tools/widget-bench` et `tools/gfx3d-bench` : option CMake `BENCH_FB=ON`
     (saveur framebuffer : lie `drzenginepgefb`, sans X11/GL — le code 2D/3D
@@ -67,6 +71,16 @@ d'environnement personnel (dotfiles, PATH…).
     Pi dans `docs/plan-pi.md` §4.
 
 ### Corrigé
+- **Carrés blancs sur la page `road` en framebuffer** (flèche de cap de la
+  boussole, icônes Σ / » du widget distance ; signalé sur le Pi) — B14 de
+  `docs/plan_bugfixes.md`. Les sprites `compassarrow`, `compassdir` et
+  `distanceback2` ont des pixels blancs à alpha 0 et étaient dessinés en
+  mode `NORMAL`, qui copie l'alpha dans le draw target : les backends GL
+  compositent sur du noir et les cachent, le backend framebuffer ignore
+  l'alpha et affiche leur RGB. Tracés passés en `MASK` (`CompassWidget`,
+  `DistanceWidget`) : image X11 inchangée au pixel près, hors 54 pixels
+  d'étoiles sur 8 frames que le `NORMAL` écrasait ; capture QEMU propre.
+  Validation visuelle sur le Pi à faire.
 - **Aucune entrée ne fonctionnait sur la cible framebuffer** (`PI_FB`,
   `BUILDROOT`) : `LinuxFBGPlatform::HandleSystemEvent()` était vide, aucun
   lecteur `/dev/input` ni GPIO nulle part — sur le Pi comme sous QEMU l'app

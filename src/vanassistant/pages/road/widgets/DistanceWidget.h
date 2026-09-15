@@ -247,8 +247,12 @@ class DistanceWidget : public Widget {
     void Render() override {
 
       //gfx->FillRect(screenX, screenY, width, height, Color(0,255,255));
-      //distance back
+      //distance back: the total / trip icons have transparent pixels (some
+      //white), which only MASK keeps out of the draw target -- the
+      //framebuffer backend ignores alpha and would show them.
+      gfx->SetPaintMode(Mode::MASK);
       gfx->DrawSprite(screenX, screenY, distanceBackSprite);
+      gfx->SetPaintMode(Mode::NORMAL);
       
       counterTotal->Render(screenX+20,screenY+2);
       counterTrip->Render(screenX+20+7, screenY+23);

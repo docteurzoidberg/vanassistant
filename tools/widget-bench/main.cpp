@@ -266,6 +266,7 @@ int main(int argc, char *argv[]) {
   std::vector<std::pair<std::string, bench::Stats>> perPage;
   int capturedFrame = 0;
 
+  long nonOpaqueTotal = 0;
   for (const auto &name : pages) {
     DisplayPage *page = DisplayPageManager::GetPage(name);
     DisplayPageManager::GoToPage(name);
@@ -335,6 +336,23 @@ int main(int argc, char *argv[]) {
               << std::setprecision(0) << (s.mean > 0 ? 1000.0 / s.mean : 0.0)
               << " FPS\n"
               << std::setprecision(3);
+
+    // The framebuffer backend ignores alpha: a pixel left non-opaque in the
+    // draw target -- a sprite with transparent pixels drawn in NORMAL mode --
+    // shows its RGB on the Pi, while the GL backends composite the layer
+    // over black and hide it. Caught here, on x86, rather than on the van.
+    {
+      const uint32_t *px = (const uint32_t *)target.GetData();
+      long nonOpaque = 0;
+      for (size_t i = 0; i < pixels; i++)
+        if ((px[i] >> 24) != 0xFF)
+          nonOpaque++;
+      if (nonOpaque > 0) {
+        nonOpaqueTotal += nonOpaque;
+        std::cout << "    ! " << nonOpaque << " pixels with alpha < 255 in the last frame: "
+                     "the framebuffer backend shows their RGB (draw the sprite in MASK or ALPHA mode)\n";
+      }
+    }
 
     if (!o.breakdown)
       continue;
@@ -421,6 +439,10 @@ int main(int argc, char *argv[]) {
     if (bench::ReportComparison(o.compareWith, rows) != 0)
       return 1;
   }
+
+  if (nonOpaqueTotal > 0)
+    std::cout << "  ! " << nonOpaqueTotal
+              << " non-opaque pixels in total: the picture will differ on the framebuffer\n\n";
 
   return verifyStatus;
 }
