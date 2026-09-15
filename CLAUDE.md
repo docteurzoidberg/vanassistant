@@ -62,6 +62,7 @@ les règles de travail et les renvois.
 | Tester dans un navigateur | skill `vanassistant-wasm-serve` (`.claude/scripts/va_wasm_serve.sh`) |
 | Perf d'une page / d'un widget, image inchangée ? | skill `vanassistant-widget-bench` (`tools/widgetbench`) |
 | Perf du pipeline 3D | skill `vanassistant-gfx3d-bench` (`tools/gfx3dbench`) |
+| **Tester la version FB sans le Pi** (image Buildroot sous QEMU raspi0, capture de l'écran émulé) | skill `vanassistant-qemu` (`.claude/scripts/va_qemu.sh`) — fonctionnel seulement, aucune mesure de perf |
 | **Regarder une page sans X11** | `tools/widgetbench --page menu --frames 64 --warmup 10 --dump x.img` enregistre 8 frames complètes (format `ImageRecord`, `tools/common/bench_common.h`) ; les convertir en PNG en pur Python (zlib + struct — PIL n'est pas installé) puis les lire |
 
 - `build/`, `build.pifb/`, `build.buildroot/` appartiennent à l'utilisateur

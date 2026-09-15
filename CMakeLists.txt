@@ -358,13 +358,18 @@ elseif(${PLATFORM} STREQUAL "PI_X11")
 
 elseif(${PLATFORM} STREQUAL "BUILDROOT")
     #copy binary to buildroot's vanassistant_overlay directory
-    add_custom_command(
-        TARGET ${PROJECT_NAME}_${BACKEND}_${PLATFORM} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy
-            ${CMAKE_BINARY_DIR}/vanassistant.${OUTPUTFILE}
-            ${BUILDROOT_COPY_DEST_DIR}/vanassistant.${OUTPUTFILE}
-        COMMENT "Copying vanassistant.${OUTPUTFILE} to ${BUILDROOT_COPY_DEST_DIR}vanassistant"
-    )
+    # Opt-out for builds that must not touch the overlay (the QEMU test harness
+    # builds this platform just to run the binary under emulation).
+    option(VA_BUILDROOT_COPY_TO_OVERLAY "Copy the BUILDROOT binary into the Buildroot overlay after each build" ON)
+    if(VA_BUILDROOT_COPY_TO_OVERLAY)
+        add_custom_command(
+            TARGET ${PROJECT_NAME}_${BACKEND}_${PLATFORM} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy
+                ${CMAKE_BINARY_DIR}/vanassistant.${OUTPUTFILE}
+                ${BUILDROOT_COPY_DEST_DIR}/vanassistant.${OUTPUTFILE}
+            COMMENT "Copying vanassistant.${OUTPUTFILE} to ${BUILDROOT_COPY_DEST_DIR}vanassistant"
+        )
+    endif()
 
     add_custom_target(image
         COMMAND ${CMAKE_COMMAND} -E echo "Building Buildroot image..."

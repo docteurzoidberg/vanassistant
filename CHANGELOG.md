@@ -23,6 +23,34 @@ d'environnement personnel (dotfiles, PATH…).
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
 ### Ajouté
+- **Harnais QEMU pour tester la version framebuffer sans le Pi** — skill
+  `vanassistant-qemu`, `.claude/scripts/va_qemu.sh` : démarre l'image
+  Buildroot complète (`zImage`, DTB, copie de `rootfs.ext2` avec le binaire
+  du jour injecté par `debugfs`) sous `qemu-system-arm -M raspi0`, où le
+  vrai pilote `bcm2708_fb` expose un fb 320×240 RGB565 comme sur le Pi.
+  Rien n'est ajouté ni modifié côté Buildroot (même plateforme `BUILDROOT`,
+  mêmes `zImage`, DTB et `rootfs.ext2` de `output/images`, lus seulement).
+  Test fonctionnel uniquement (TCG + `-icount`, aucune valeur de perf). Les
+  pièges de `raspi0` (fb 640×480 sans firmware, oops `bcm2835-power`,
+  console sur `ttyAMA1`, tick timer perdu sans `-icount`, taille SD en
+  puissance de 2) sont documentés dans la skill.
+  - `play` (ce que lance `/vanassistant-qemu`) : build de prod sans stats,
+    `check-binary` (binaire plus récent que toutes les sources des deux
+    dépôts, SHA + fichiers non commités), image, fenêtre QEMU en
+    arrière-plan avec la console série dans `build.qemu/serial.log` ; `stop`
+    l'arrête ; `run` pour la console série interactive.
+  - `headless` / `all` : boot sans fenêtre, captures PNG de l'écran émulé par
+    le moniteur QEMU et résumé de la console (disposition fb choisie,
+    `drzengine frame stats`, crash). A servi à valider le nouveau
+    `DisplayFrame` de drzengine (plan PI_FB, lot 1) : page `road` correcte,
+    chemin RGB565 sélectionné, app vivante 60 s.
+- Option CMake `VA_BUILDROOT_COPY_TO_OVERLAY` (défaut ON, comportement
+  inchangé) : la plateforme `BUILDROOT` copie le binaire dans l'overlay
+  Buildroot après chaque build ; le harnais QEMU la passe à OFF pour que son
+  binaire de test n'y atterrisse pas. Un premier build de test l'y avait
+  copié ; l'overlay a été remis à l'identique (fichier extrait de
+  `rootfs.ext2`, même contenu, même date), aucune image n'avait été
+  régénérée.
 - **TTS SAM câblé + lip-sync du Scout** (non validé visuellement — checkpoint
   `71852c9` ici, `4c29334` dans drzengine) :
   - `src/tts/SamMiniaudio.{h,cpp}` : `IDrzSam` sur `lib/sam` (enfin compilé,
