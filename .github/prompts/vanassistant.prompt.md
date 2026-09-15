@@ -80,6 +80,7 @@ Sur WASM la sortie est `vanassistant.html`.
 ├── CHANGELOG.md                # Journal des modifs, par session (règle dans CLAUDE.md)
 ├── docs/
 │   ├── audio-pi.md             # Audio sur le Pi Zero W : SAM + miniaudio, chaîne ALSA, sortie physique
+│   ├── plan-pi.md              # Tout ce qui attend le Pi (boutons gpio-keys, mesures, audio, série…) : la todo « cible »
 │   ├── plan-migration-canbus.md  # Plan « VA-Bus v2 » (série → CAN), planification seule
 │   ├── plan_bugfixes.md        # Revue 2026-09-14 : bugs à corriger, par lot
 │   └── plan_refacto.md         # Revue 2026-09-14 : code mort, lisibilité, refactos
@@ -122,6 +123,7 @@ Sur WASM la sortie est `vanassistant.html`.
 │   ├── obj-viewer/                   # Visualiseur OBJ (X11, contrôle visuel)
 │   ├── gfx3d-bench/                  # Bench headless du pipeline 3D (perfs)
 │   ├── widget-bench/                 # Bench headless des widgets/pages (perfs)
+│   ├── fb-present-bench/             # Micro-banc du chemin de présentation framebuffer (Pi / QEMU seulement)
 │   ├── common/                       # Plomberie partagée des bancs de mesure (bench_common.h)
 │   ├── serial-gui/                   # GUI diagnostic série
 │   ├── project-generator/            # Générateur de projets DrzEngine
@@ -287,8 +289,20 @@ Trois faits utiles au-delà de la mesure :
 ## 8. Inputs
 
 `IDrzInputs::GetKey(Key::K1)` renvoie un `HardwareButton { isPressed, isReleased, isHeld }`.
-Clés physiques utilisées sur le Pi : `K1`, `K2`, `K3`, `K4` (4 boutons GPIO).
-Sur desktop les mêmes touches numériques du clavier sont mappées.
+L'app n'utilise que `K1`..`K4` (retour au menu depuis toute page, choix dans
+le menu) et `R` (page `assistant`). Sur desktop (X11 / WASM / Win) ce sont les
+touches du clavier, via les plateformes de PGE. Sur les cibles framebuffer
+(`PI_FB`, `BUILDROOT`), `LinuxFBGPlatform` (drzengine,
+`include/FramebufferPlatform.h`) lit **evdev** depuis le 2026-09-15 : tout
+`/dev/input/event*` qui déclare des touches (clavier USB, ou périphérique
+`gpio-keys`) est ouvert, saisi (`EVIOCGRAB`, la console virtuelle ne voit
+plus les touches), lu sans bloquer à chaque frame, et `/dev/input` est
+rescanné chaque seconde (un clavier USB s'énumère *après* le lancement de
+l'app par `S01a_vanassistant`). Les codes `KEY_*` suivent la table X11 de PGE.
+**Les 4 boutons GPIO du Pi ne sont pas encore câblés** : il faut les déclarer
+en `gpio-keys` émettant `KEY_1`..`KEY_4` (overlay `config.txt` + module
+`gpio_keys`) — c'est le point I1 de `docs/plan-pi.md`. Sous QEMU la fenêtre
+alimente un clavier USB émulé (skill `vanassistant-qemu`).
 
 ## 9. Build & run (rappel condensé)
 
@@ -649,12 +663,24 @@ ceux qui sont voulus (via `add_subdirectory`).
 | `project-generator`  | Instancie un nouveau projet DrzEngine depuis template  |
 | `gfx3d-bench`        | Bench headless du pipeline 3D de drzengine (skill `vanassistant-gfx3d-bench`) |
 | `widget-bench`       | Bench headless des pages/widgets de l'app, `--dump` pour voir une page sans X11 (skill `vanassistant-widget-bench`) |
-| `common/`            | `bench_common.h` : statistiques, enregistrement/diff d'image, baseline, partagés par les deux bancs |
+| `fb-present-bench`   | Micro-banc du chemin de présentation framebuffer (`DisplayFrame()` tel quel, conversion seule, `memcpy`, tampon intermédiaire, page flipping) ; ne tourne que sur un vrai `/dev/fb0` — Pi ou QEMU (`va_qemu.sh bench`), jamais sous X11 |
+| `common/`            | `bench_common.h` : statistiques, enregistrement/diff d'image, baseline, partagés par les bancs |
 
 Binaires produits dans `tools/` (gitignorés) : `png2h`, `font2h`, `obj2h`,
-`objviewer.linux_x11`, `serialgui`, `genproject`, `gfx3dbench`, `widgetbench`.
-Les deux bancs se configurent aussi seuls (`cmake -S tools/<bench> -B
-tools/build.<bench>`), ce que font leurs skills.
+`objviewer.linux_x11`, `serialgui`, `genproject`, `gfx3dbench`, `widgetbench`,
+`fbpresentbench`. Les bancs se configurent aussi seuls (`cmake -S tools/<bench>
+-B tools/build.<bench>`), ce que font leurs skills ; `fb-present-bench` n'est
+pas dans le CMake racine de `tools/` (il lui faut `drzenginepgefb`).
+
+**Bancs pour le Pi** : `widget-bench` et `gfx3d-bench` ont une option CMake
+`BENCH_FB=ON` (saveur framebuffer : lie `drzenginepgefb`, pas de X11/GL, même
+code 2D/3D que l'app sur la cible) et `BENCH_OUTPUT_DIR` (pour ne pas écraser
+le binaire x86 de `tools/`). `va_qemu.sh build-bench` les cross-compile avec
+la toolchain Buildroot dans `build.qemu/bench/bin/` (avec `fbpresentbench`),
+`va_qemu.sh bench` les exécute sous QEMU avec `--verify` contre des
+enregistrements x86 (preuve fonctionnelle, aucun chiffre). Sur le Pi : copier
+les trois binaires et `models/J7_body.obj`, procédure dans `docs/plan-pi.md`
+(P2, P3).
 
 `project-generator` : `./project-generator -n MyProject -p LINUX_X11 -d /parent/dir`
 copie `test_projects/template_drzengineproject/` avec substitutions.

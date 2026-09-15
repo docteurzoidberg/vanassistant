@@ -13,9 +13,20 @@
 #   va_qemu.sh build [--stats]       — cross-compile (toolchain Buildroot) dans build.qemu/app ; --stats = DRZENGINE_FRAME_STATS=ON
 #   va_qemu.sh check-binary          — le binaire de build.qemu/app est-il plus récent que toutes les sources ? + état git des deux dépôts
 #   va_qemu.sh image [binaire]       — prépare build.qemu/rootfs.img avec ce binaire (défaut : celui de `build`)
-#   va_qemu.sh headless [sec] [n]    — boot sans fenêtre pendant `sec` s (60), `n` captures PNG (2) à la fin, console dans build.qemu/serial.log
+#   va_qemu.sh headless [sec] [n] [touches]
+#                                    — boot sans fenêtre pendant `sec` s (60), puis `touches` (noms `sendkey` du
+#                                      moniteur QEMU, séparés par des espaces, ex. "1" ou "2 esc") envoyées au
+#                                      clavier USB émulé, puis `n` captures PNG (2), console dans build.qemu/serial.log
 #   va_qemu.sh run                   — boot avec fenêtre (WSLg) et console série sur le terminal ; Ctrl-A X pour quitter
-#   va_qemu.sh all [sec] [n]         — build --stats + image + headless (validation automatique avec captures)
+#   va_qemu.sh all [sec] [n] [touches] — build --stats + image + headless (validation automatique avec captures)
+#   va_qemu.sh build-bench           — widgetbench + gfx3dbench (saveur framebuffer, BENCH_FB=ON) + fbpresentbench :
+#                                      cross-compilés (toolchain Buildroot) → build.qemu/bench/bin/, les binaires à
+#                                      copier sur le Pi, et en x86 → build.qemu/bench/x86bin/ (enregistrements de référence)
+#   va_qemu.sh bench [frames]        — build-bench, enregistrements x86 (--dump : menu, road, park, 3D), image où le
+#                                      lanceur exécute les trois bancs à la place de l'app (--verify contre ces
+#                                      enregistrements), boot headless, capture de la mire de fbpresentbench à la fin
+#                                      (build.qemu/bench_shot.png). Prouve que les bancs tournent sur ARM et que
+#                                      l'ARM (VFPv2) rend la même image que x86 ; AUCUNE valeur de perf (TCG)
 #
 # Ce que ça vaut : un test FONCTIONNEL (l'image s'affiche-t-elle, l'app
 # vit-elle, quelle disposition de framebuffer a été choisie). Aucune valeur
@@ -33,7 +44,15 @@
 #     de l'hôte et l'invité s'endort pour toujours dans cpu_v6_do_idle
 #     (observé avec l'ancien binaire comme avec le nouveau) : -icount shift=auto ;
 #   - l'image SD doit avoir une taille en puissance de 2 : rootfs.ext2 fait
-#     128 MiB et sert directement de carte non partitionnée (root=/dev/mmcblk0).
+#     128 MiB et sert directement de carte non partitionnée (root=/dev/mmcblk0) ;
+#   - le clavier : la fenêtre QEMU (ou `sendkey` du moniteur) alimente un
+#     clavier USB émulé (-device usb-kbd) derrière le contrôleur DWC OTG de
+#     la machine ; le pilote dwc_otg du noyau (celui du Pi, en dur) se bloque
+#     à l'énumération dès qu'il utilise le FIQ, non émulé : dwc_otg.fiq_enable=0
+#     dwc_otg.fiq_fsm_enable=0 dwc_otg.nak_holdoff=0. Le clavier apparaît en
+#     /dev/input/event0 ~1 s APRÈS le démarrage de l'app (S01a_vanassistant
+#     précède tout), d'où le rescan périodique de /dev/input dans
+#     FramebufferPlatform.h.
 set -euo pipefail
 
 VA_REPO="${VA_REPO:-$HOME/dev/vanassistant}"
@@ -42,11 +61,12 @@ BR_IMAGES="${BR_IMAGES:-$BR_ROOT/output/images}"
 BR_TOOLCHAINFILE="${BR_TOOLCHAINFILE:-$BR_ROOT/output/host/share/buildroot/toolchainfile.cmake}"
 QEMU_DIR="${QEMU_DIR:-$VA_REPO/build.qemu}"
 QEMU_APP_DIR="$QEMU_DIR/app"
+QEMU_BENCH_DIR="$QEMU_DIR/bench"
 QEMU_ROOTFS="$QEMU_DIR/rootfs.img"
 QEMU_BIN="${QEMU_BIN:-qemu-system-arm}"
 KERNEL="$BR_IMAGES/zImage"
 DTB="$BR_IMAGES/bcm2708-rpi-zero-w.dtb"
-APPEND="console=ttyAMA1,115200 root=/dev/mmcblk0 rootwait rw loglevel=4 initcall_blacklist=bcm2835_power_driver_init bcm2708_fb.fbwidth=320 bcm2708_fb.fbheight=240 bcm2708_fb.fbdepth=16"
+APPEND="console=ttyAMA1,115200 root=/dev/mmcblk0 rootwait rw loglevel=4 initcall_blacklist=bcm2835_power_driver_init bcm2708_fb.fbwidth=320 bcm2708_fb.fbheight=240 bcm2708_fb.fbdepth=16 dwc_otg.fiq_enable=0 dwc_otg.fiq_fsm_enable=0 dwc_otg.nak_holdoff=0"
 
 log()  { printf '\033[1;36m▸\033[0m %s\n' "$*" >&2; }
 warn() { printf '\033[1;33m⚠\033[0m %s\n' "$*" >&2; }
@@ -60,7 +80,7 @@ QEMU_ARGS=()
 set_qemu_args() {
     QEMU_ARGS=(-M raspi0 -kernel "$KERNEL" -dtb "$DTB"
                -drive "file=$QEMU_ROOTFS,format=raw,if=sd" -append "$APPEND"
-               -icount shift=auto,sleep=on -no-reboot)
+               -device usb-kbd -icount shift=auto,sleep=on -no-reboot)
 }
 
 cmd_check() {
@@ -90,6 +110,118 @@ cmd_build() {
 
 # Le binaire est-il plus récent que toutes les sources (app + moteur) ? Et
 # quel code est-ce : SHA + propreté git des deux dépôts.
+# Les deux bancs headless (tools/widget-bench, tools/gfx3d-bench) en saveur
+# framebuffer : BENCH_FB=ON lie drzenginepgefb (pas de X11/GL dans le sysroot
+# Buildroot), BENCH_OUTPUT_DIR évite d'écraser les binaires x86 de tools/.
+# Ce sont les binaires du lot 0.2 du plan PI_FB, à copier tels quels sur le Pi.
+cmd_build_bench() {
+    require_file "$BR_TOOLCHAINFILE"
+    local bin="$QEMU_BENCH_DIR/bin" x86="$QEMU_BENCH_DIR/x86bin" name out
+    mkdir -p "$bin" "$x86"
+    for name in widget-bench gfx3d-bench fb-present-bench; do
+        log "Cross-compile tools/$name (BENCH_FB=ON) dans $QEMU_BENCH_DIR/$name…"
+        cmake -S "$VA_REPO/tools/$name" -B "$QEMU_BENCH_DIR/$name" \
+              -DCMAKE_TOOLCHAIN_FILE="$BR_TOOLCHAINFILE" -DCMAKE_BUILD_TYPE=Release \
+              -DBENCH_FB=ON -DBENCH_OUTPUT_DIR="$bin" >/dev/null
+        out=$(cmake --build "$QEMU_BENCH_DIR/$name" -j"$(nproc_safe)" 2>&1) || { echo "$out" | grep -E "error|Error" >&2; err "compilation de $name échouée"; }
+        # La même source en x86 (saveur X11 habituelle des bancs) : c'est elle
+        # qui produit les enregistrements de référence de `bench`.
+        cmake -S "$VA_REPO/tools/$name" -B "$QEMU_BENCH_DIR/x86-$name" -DBENCH_OUTPUT_DIR="$x86" >/dev/null
+        out=$(cmake --build "$QEMU_BENCH_DIR/x86-$name" -j"$(nproc_safe)" 2>&1) || { echo "$out" | grep -E "error|Error" >&2; err "compilation x86 de $name échouée"; }
+    done
+    require_file "$bin/widgetbench"; require_file "$bin/gfx3dbench"; require_file "$bin/fbpresentbench"
+    require_file "$x86/widgetbench"; require_file "$x86/gfx3dbench"
+    file "$bin/widgetbench" | grep -q "ARM" || warn "$bin/widgetbench n'est pas un binaire ARM ?"
+    ok "ARM : $bin/{widgetbench,gfx3dbench,fbpresentbench} ($(file -b "$bin/gfx3dbench" | cut -d, -f1-2)) ; x86 : $x86/"
+}
+
+# Lanceur de remplacement : les bancs à la place de l'app, page par page avec
+# --verify contre l'enregistrement x86 de la même page (sauf `assistant`, non
+# reproductible : std::random_device dans Scout.h), résultats sur la console
+# série, un marqueur de fin par passe que cmd_bench attend (6 au total) ;
+# fbpresentbench en dernier, avec --hold : sa mire reste 8 s à l'écran, le
+# temps de la capture (sa passe `flip` réalloue le fb et laisse l'écran noir).
+bench_launcher() {
+    local frames="$1"
+    cat <<SH
+#! /bin/sh
+echo "Launching benches (qemu harness, $frames frames/page)..."
+cd /opt/vanassistant
+(
+  for p in menu road park; do
+    ./widgetbench --page \$p --frames $frames --warmup 5 --no-breakdown --verify ref_\$p.img > /dev/console 2>&1
+    echo "widgetbench \$p exited with status \$?" > /dev/console
+  done
+  ./widgetbench --page assistant --frames $frames --warmup 5 --no-breakdown > /dev/console 2>&1
+  echo "widgetbench assistant exited with status \$?" > /dev/console
+  ./gfx3dbench J7_body.obj --frames $frames --warmup 5 --verify ref_3d.img > /dev/console 2>&1
+  echo "gfx3dbench exited with status \$?" > /dev/console
+  ./fbpresentbench --frames $frames --warmup 5 --hold 8 > /dev/console 2>&1
+  echo "fbpresentbench exited with status \$?" > /dev/console
+) &
+SH
+}
+
+cmd_bench() {
+    cmd_check
+    local frames="${1:-30}" log="$QEMU_DIR/serial.log" mon="$QEMU_DIR/monitor.sock" x86="$QEMU_BENCH_DIR/x86bin" p
+    cmd_build_bench
+    log "Enregistrements de référence x86 ($frames frames)…"
+    for p in menu road park; do
+        "$x86/widgetbench" --page "$p" --frames "$frames" --warmup 5 --no-breakdown --dump "$QEMU_BENCH_DIR/ref_$p.img" >/dev/null 2>&1 \
+            || err "widgetbench x86 --dump $p a échoué"
+    done
+    "$x86/gfx3dbench" "$VA_REPO/models/J7_body.obj" --frames "$frames" --warmup 5 --dump "$QEMU_BENCH_DIR/ref_3d.img" >/dev/null 2>&1 \
+        || err "gfx3dbench x86 --dump a échoué"
+    log "Copie de rootfs.ext2 → $QEMU_ROOTFS et injection des bancs et des références…"
+    cp "$BR_IMAGES/rootfs.ext2" "$QEMU_ROOTFS"
+    bench_launcher "$frames" > "$QEMU_DIR/S01a_bench"
+    inject "$QEMU_BENCH_DIR/bin/widgetbench" /opt/vanassistant/widgetbench 0100755
+    inject "$QEMU_BENCH_DIR/bin/gfx3dbench"  /opt/vanassistant/gfx3dbench  0100755
+    inject "$QEMU_BENCH_DIR/bin/fbpresentbench" /opt/vanassistant/fbpresentbench 0100755
+    inject "$VA_REPO/models/J7_body.obj"     /opt/vanassistant/J7_body.obj 0100644
+    for p in menu road park 3d; do inject "$QEMU_BENCH_DIR/ref_$p.img" "/opt/vanassistant/ref_$p.img" 0100644; done
+    inject "$QEMU_DIR/S01a_bench"            /etc/init.d/S01a_vanassistant 0100755
+    rm -f "$mon" "$log" "$QEMU_DIR/bench_shot.ppm" "$QEMU_DIR/bench_shot.png"
+    log "Boot headless, bancs à $frames frames/page avec --verify (sous TCG : plusieurs minutes possibles)…"
+    set_qemu_args
+    "$QEMU_BIN" "${QEMU_ARGS[@]}" -display none -serial "file:$log" -monitor "unix:$mon,server,nowait" >"$QEMU_DIR/qemu.err" 2>&1 &
+    local pid=$! i
+    sleep 2
+    kill -0 "$pid" 2>/dev/null || { cat "$QEMU_DIR/qemu.err" >&2; err "QEMU n'a pas démarré"; }
+    local shot=0
+    for i in $(seq 1 900); do
+        if [ "$shot" = 0 ] && grep -a -q "hold: test card on screen" "$log" 2>/dev/null; then
+            # La mire de fbpresentbench est à l'écran pour 8 s : capture.
+            python3 - "$mon" "$QEMU_DIR/bench_shot.ppm" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(2)
+try:
+    while True: s.recv(65536)
+except Exception: pass
+s.send(f'screendump {sys.argv[2]}\n'.encode()); time.sleep(2); s.close()
+PY
+            shot=1
+        fi
+        [ "$(grep -a -c "exited with status" "$log" 2>/dev/null)" -ge 6 ] && break
+        sleep 1
+    done
+    kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+    [ -e "$QEMU_DIR/bench_shot.ppm" ] && ppm2png "$QEMU_DIR/bench_shot.ppm" "$QEMU_DIR/bench_shot.png"
+    echo "── console des bancs (build.qemu/serial.log) ──"
+    sed -n '/Launching benches/,$p' "$log" | grep -a -E "^  (menu|road|park|assistant|frame time|triangles|verify|  identical|  CHANGED|  sampled|  delta|  a delta|device|frame |convert-|memcpy-|current|ram\+|flip)|exited with status|not supported" || true
+    echo "── bilan ──"
+    for p in menu road park assistant; do
+        grep -a -q "widgetbench $p exited with status 0" "$log" && ok "widgetbench $p : terminé$( [ "$p" = assistant ] && echo " (pas de --verify : page non reproductible)" || echo ", image identique à x86")" \
+            || warn "widgetbench $p : $(grep -a -o "widgetbench $p exited with status [0-9]*" "$log" || echo "pas terminé") — statut 2 = image différente de x86 (voir CHANGED), 1 = enregistrement illisible"
+    done
+    grep -a -q "gfx3dbench exited with status 0" "$log" && ok "gfx3dbench : terminé, image identique à x86" \
+        || warn "gfx3dbench : $(grep -a -o "gfx3dbench exited with status [0-9]*" "$log" || echo "pas terminé")"
+    grep -a -q "fbpresentbench exited with status 0" "$log" && ok "fbpresentbench : terminé, mire dans $QEMU_DIR/bench_shot.png (à regarder)" \
+        || warn "fbpresentbench : $(grep -a -o "fbpresentbench exited with status [0-9]*" "$log" || echo "pas terminé")"
+    warn "chiffres sans valeur (émulation TCG) : seuls comptent la fin propre des passes et le --verify"
+}
+
 cmd_check_binary() {
     local bin="$QEMU_APP_DIR/vanassistant.buildroot"
     require_file "$bin"
@@ -122,6 +254,18 @@ cd /opt/vanassistant
 SH
 }
 
+# inject <fichier hôte> <chemin dans l'image> <mode> : écrit (remplace) un
+# fichier dans la copie du rootfs par debugfs, sans root, et vérifie la taille.
+inject() {
+    local src="$1" dst="$2" mode="$3" dbg="debugfs -w -R" size
+    require_file "$src"
+    $dbg "rm $dst" "$QEMU_ROOTFS" >/dev/null 2>&1 || true
+    $dbg "write $src $dst" "$QEMU_ROOTFS" >/dev/null 2>&1
+    $dbg "sif $dst mode $mode" "$QEMU_ROOTFS" >/dev/null 2>&1
+    size=$(debugfs -R "ls -l $(dirname "$dst")" "$QEMU_ROOTFS" 2>/dev/null | awk -v n="$(basename "$dst")" '$NF == n {print $6}')
+    [ "${size:-0}" -eq "$(stat -c %s "$src")" ] || err "injection de $dst ratée (taille dans l'image : ${size:-aucune})"
+}
+
 cmd_image() {
     cmd_check
     local bin="${1:-$QEMU_APP_DIR/vanassistant.buildroot}"
@@ -130,16 +274,8 @@ cmd_image() {
     log "Copie de rootfs.ext2 → $QEMU_ROOTFS et injection de $bin…"
     cp "$BR_IMAGES/rootfs.ext2" "$QEMU_ROOTFS"
     launcher > "$QEMU_DIR/S01a_vanassistant"
-    local dbg="debugfs -w -R"
-    $dbg "rm /opt/vanassistant/vanassistant" "$QEMU_ROOTFS" >/dev/null 2>&1 || true
-    $dbg "write $bin /opt/vanassistant/vanassistant" "$QEMU_ROOTFS" >/dev/null 2>&1
-    $dbg "sif /opt/vanassistant/vanassistant mode 0100755" "$QEMU_ROOTFS" >/dev/null 2>&1
-    $dbg "rm /etc/init.d/S01a_vanassistant" "$QEMU_ROOTFS" >/dev/null 2>&1 || true
-    $dbg "write $QEMU_DIR/S01a_vanassistant /etc/init.d/S01a_vanassistant" "$QEMU_ROOTFS" >/dev/null 2>&1
-    $dbg "sif /etc/init.d/S01a_vanassistant mode 0100755" "$QEMU_ROOTFS" >/dev/null 2>&1
-    local size
-    size=$(debugfs -R "ls -l /opt/vanassistant" "$QEMU_ROOTFS" 2>/dev/null | awk '$NF == "vanassistant" {print $6}')
-    [ "${size:-0}" -eq "$(stat -c %s "$bin")" ] || err "injection ratée (taille dans l'image : ${size:-aucune})"
+    inject "$bin" /opt/vanassistant/vanassistant 0100755
+    inject "$QEMU_DIR/S01a_vanassistant" /etc/init.d/S01a_vanassistant 0100755
     ok "image prête : $QEMU_ROOTFS"
 }
 
@@ -158,25 +294,29 @@ PY
 
 cmd_headless() {
     cmd_check; require_file "$QEMU_ROOTFS"
-    local secs="${1:-60}" shots="${2:-2}"
+    local secs="${1:-60}" shots="${2:-2}" keys="${3:-}"
     local mon="$QEMU_DIR/monitor.sock" log="$QEMU_DIR/serial.log"
     rm -f "$mon" "$log" "$QEMU_DIR"/shot*.ppm "$QEMU_DIR"/shot*.png
-    log "Boot headless ${secs}s, ${shots} capture(s) à la fin, console → $log"
+    log "Boot headless ${secs}s${keys:+, touches « $keys »}, ${shots} capture(s) à la fin, console → $log"
     set_qemu_args
     "$QEMU_BIN" "${QEMU_ARGS[@]}" -display none -serial "file:$log" -monitor "unix:$mon,server,nowait" >"$QEMU_DIR/qemu.err" 2>&1 &
     local pid=$!
     sleep 2
     kill -0 "$pid" 2>/dev/null || { cat "$QEMU_DIR/qemu.err" >&2; err "QEMU n'a pas démarré"; }
     sleep "$((secs - 2))"
-    python3 - "$mon" "$QEMU_DIR" "$shots" <<'PY'
+    python3 - "$mon" "$QEMU_DIR" "$shots" "$keys" <<'PY'
 import socket, sys, time
-mon, out, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
+mon, out, n, keys = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4].split()
 s = socket.socket(socket.AF_UNIX); s.connect(mon); s.settimeout(2)
 def drain():
     try:
         while True: s.recv(65536)
     except Exception: pass
 drain()
+# Touches sur le clavier USB émulé, 1 s d'écart : la page menu revient toute
+# seule après 5 s, les captures qui suivent doivent tomber dans ce délai.
+for k in keys:
+    s.send(f'sendkey {k}\n'.encode()); time.sleep(1); drain()
 for i in range(n):
     s.send(f'screendump {out}/shot{i}.ppm\n'.encode()); time.sleep(3); drain()
 s.send(b'quit\n'); time.sleep(1); s.close()
@@ -188,6 +328,7 @@ PY
     for p in "$QEMU_DIR"/shot*.ppm; do [ -e "$p" ] && ppm2png "$p" "${p%.ppm}.png"; done
     echo "── console (lignes utiles) ──"
     grep -a -E "PGE Framebuffer: [0-9]|fbg_fbdevSetup: '/dev" "$log" || warn "pas de ligne d'ouverture du framebuffer : l'app n'a pas démarré ?"
+    grep -a "PGE Framebuffer: keyboard" "$log" || warn "l'app n'a pas ouvert le clavier USB émulé (/dev/input/event*)"
     grep -a -E "exited with status|Unhandled fault|Internal error|Segmentation|not supported" "$log" || true
     grep -a "frame stats" "$log" | tail -3 || true
     echo "── FPS : $(grep -a -c 'FPS:' "$log") lignes, dernière $(grep -a 'FPS:' "$log" | tail -1 | grep -o 'FPS: [0-9]*') ──"
@@ -242,10 +383,12 @@ case "${1:-}" in
     build)        cmd_build "${2:-}" ;;
     check-binary) cmd_check_binary ;;
     image)        cmd_image "${2:-}" ;;
-    headless)     cmd_headless "${2:-60}" "${3:-2}" ;;
+    headless)     cmd_headless "${2:-60}" "${3:-2}" "${4:-}" ;;
     run)          cmd_run ;;
     play)         cmd_play "${2:-}" ;;
     stop)         cmd_stop ;;
-    all)          cmd_build --stats; cmd_image; cmd_headless "${2:-60}" "${3:-2}" ;;
-    *)            sed -n '2,24p' "$0"; exit 1 ;;
+    all)          cmd_build --stats; cmd_image; cmd_headless "${2:-60}" "${3:-2}" "${4:-}" ;;
+    build-bench)  cmd_build_bench ;;
+    bench)        cmd_bench "${2:-30}" ;;
+    *)            sed -n '2,30p' "$0"; exit 1 ;;
 esac

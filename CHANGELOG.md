@@ -23,6 +23,72 @@ d'environnement personnel (dotfiles, PATH…).
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
 ### Ajouté
+- **`docs/plan-pi.md` — la todo « cible »** : tout ce qui ne peut se faire ou
+  se valider que sur le Pi ou dans sa distribution Buildroot, en un seul
+  tableau « Progression » (entrées, lot 0 du plan PI_FB, audio, série,
+  distribution) avec renvois vers les documents de détail, décisions (D1
+  GPIO des boutons, D2 chargement des modules sans mdev, D3 sortie audio) et
+  journal. Le détail des boutons y est : overlay `gpio-key` × 4 dans
+  `config.txt` (`KEY_1`..`KEY_4`), pilote `gpio_keys` (module aujourd'hui,
+  rien ne le charge : `S01a` lance l'app en avant-plan sans mdev/udev),
+  validation sur la carte.
+- **Clavier dans le harnais QEMU** (`va_qemu.sh`) : `-device usb-kbd`
+  derrière le contrôleur DWC OTG de `raspi0`, plus `dwc_otg.fiq_enable=0
+  dwc_otg.fiq_fsm_enable=0 dwc_otg.nak_holdoff=0` sur la ligne de commande
+  noyau — sans quoi le pilote `dwc_otg` du Pi (en dur dans le noyau) bloque
+  le boot à l'énumération du premier périphérique (FIQ non émulé). La
+  fenêtre de `play` alimente ce clavier (`1`..`4` = K1..K4, `F1`, `Q`) ;
+  `headless` / `all` prennent un 3ᵉ argument, des noms `sendkey` du moniteur
+  envoyés avant les captures (`headless 40 2 1` → page menu), et avertissent
+  si l'app n'a pas trouvé le clavier. Skill et `/qemu-fb` (drzengine) mis à
+  jour.
+
+- **Bancs de mesure pour le Pi (lot 0 du plan PI_FB, points 0.2 et 0.3)** :
+  - `tools/widget-bench` et `tools/gfx3d-bench` : option CMake `BENCH_FB=ON`
+    (saveur framebuffer : lie `drzenginepgefb`, sans X11/GL — le code 2D/3D
+    que l'app exécute sur la cible) et `BENCH_OUTPUT_DIR` (un build croisé
+    n'écrase plus le binaire x86 de `tools/`). Défauts inchangés.
+  - **`tools/fb-present-bench`** (`fbpresentbench`) : micro-banc du chemin de
+    présentation, six passes sur une mire fixe — conversion seule en RAM,
+    conversion directe dans le fb, `memcpy` brut vers le fb,
+    `DisplayFrame()` tel quel, tampon intermédiaire + `memcpy` (candidat (b)
+    du plan), page flipping `FBIOPAN_DISPLAY` (candidat (a), en dernier :
+    `FBIOPUT_VSCREENINFO` fait réallouer le fb). `--no-vsync`, `--pass`,
+    `--hold`, `--json` / `--compare` comme les autres bancs. Instancie
+    lui-même `LinuxFBGPlatform` / `LinuxFBGRenderer` (les instances de PGE
+    sont `static` à portée de namespace, privées à l'unité de compilation de
+    la bibliothèque). Vrai `/dev/fb0` obligatoire ; pas dans le CMake racine
+    de `tools/`.
+  - `va_qemu.sh build-bench` (les trois bancs cross-compilés avec la toolchain
+    Buildroot → `build.qemu/bench/bin/`, à copier sur le Pi, plus les mêmes
+    en x86 → `x86bin/`) et `va_qemu.sh bench [frames]` : enregistrements x86
+    (`--dump`), lanceur de remplacement dans l'image qui exécute les bancs
+    avec `--verify`, capture de la mire pendant `--hold`, bilan. Procédure
+    Pi dans `docs/plan-pi.md` §4.
+
+### Corrigé
+- **Aucune entrée ne fonctionnait sur la cible framebuffer** (`PI_FB`,
+  `BUILDROOT`) : `LinuxFBGPlatform::HandleSystemEvent()` était vide, aucun
+  lecteur `/dev/input` ni GPIO nulle part — sur le Pi comme sous QEMU l'app
+  restait figée sur `road`, et la phrase « 4 boutons GPIO » du prompt (§8)
+  décrivait une intention. Correctif côté moteur (evdev dans
+  `FramebufferPlatform.h`, changelog drzengine) ; ici : prompt §8 réécrit,
+  CLAUDE.md « État du code », et le câblage des boutons planifié dans
+  `docs/plan-pi.md` (I1–I3).
+
+### Validé
+- **Le rendu ARM est bit-identique à x86** (sous QEMU `raspi0`, VFPv2
+  émulé) : `va_qemu.sh bench 30` → `widgetbench --verify` identique sur
+  `menu | road | park` (30 frames hashées, 8 entières comparées) et
+  `gfx3dbench --verify` identique sur `J7_body.obj` ; `fbpresentbench`
+  exécute ses six passes sur `bcm2708_fb` (le fb émulé accepte le page
+  flipping) et sa mire (`build.qemu/bench_shot.png`) est juste en RGB565.
+  Aucun chiffre retenu (TCG). À confirmer sur le vrai VFP.
+- Entrées sur la cible framebuffer sous QEMU `raspi0` : `va_qemu.sh headless
+  40 2 1` → `PGE Framebuffer: keyboard "QEMU QEMU USB Keyboard" on
+  /dev/input/event0` (le clavier s'énumère ~1 s après le démarrage de l'app,
+  le rescan périodique le rattrape) puis page menu (`BACK IN 3`) sur la
+  capture. Non validé sur le Pi (pas de périphérique `gpio-keys` encore).
 - **Harnais QEMU pour tester la version framebuffer sans le Pi** — skill
   `vanassistant-qemu`, `.claude/scripts/va_qemu.sh` : démarre l'image
   Buildroot complète (`zImage`, DTB, copie de `rootfs.ext2` avec le binaire

@@ -97,6 +97,13 @@ les règles de travail et les renvois.
   divergentes du protocole (plan CAN §1.3). Le launcher Buildroot
   `S01a_vanassistant` lance l'app **sans `--serial`**, donc l'UART n'est pas
   lu en production aujourd'hui.
+- **Entrées sur la cible framebuffer** (`PI_FB` / `BUILDROOT`) : evdev depuis
+  le 2026-09-15 (`drzengine/include/FramebufferPlatform.h`, `EvdevKeyboard`) —
+  tout `/dev/input/event*` à touches, saisi, rescanné chaque seconde ; validé
+  sous QEMU (`va_qemu.sh headless 40 2 1` → page menu). **Les 4 boutons GPIO du
+  Pi ne sont pas encore déclarés** (`gpio-keys` → `KEY_1..4`, module
+  `gpio_keys`) : c'est le point I1 de `docs/plan-pi.md`, qui regroupe tout ce
+  qui attend le Pi.
 - `PageMenu` référence une page `settings` qui n'existe pas (`GoToPage` logue
   « Page not found » et ne fait rien) ; le menu revient tout seul à la page
   précédente après `BACK_TIMER` (5 s).

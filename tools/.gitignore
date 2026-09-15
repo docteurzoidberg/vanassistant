@@ -6,3 +6,4 @@ genproject
 objviewer.linux_x11
 gfx3dbench
 widgetbench
+fbpresentbench

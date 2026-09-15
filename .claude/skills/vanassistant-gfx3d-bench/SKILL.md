@@ -29,6 +29,14 @@ cmake -S tools/gfx3d-bench -B tools/build.gfx3dbench
 cmake --build tools/build.gfx3dbench -j$(nproc)   # -> tools/gfx3dbench
 ```
 
+Pour le Pi : `-DBENCH_FB=ON` (saveur framebuffer, sans X11/GL) et
+`-DBENCH_OUTPUT_DIR=…` ; `va_qemu.sh build-bench` cross-compile avec la
+toolchain Buildroot, `va_qemu.sh bench` vérifie sous QEMU que le rendu ARM
+(VFPv2) est identique à x86 (`--verify`, J7_body.obj). Mesures : `docs/plan-pi.md` P2.
+
+```bash
+```
+
 Headless : tourne sans `DISPLAY`. Le binaire est gitignoré.
 
 ## Le protocole, en trois temps
