@@ -22,6 +22,8 @@ d'environnement personnel (dotfiles, PATH…).
 
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
+## 2026-12-30
+
 ### Ajouté
 - **`hardware/j7_dashboard_ioboard/`** : projet KiCad 10 de la carte
   d'interface tableau de bord rev2 (hub d'acquisition ATmega2560 : 8
