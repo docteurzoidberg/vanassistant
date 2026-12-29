@@ -22,6 +22,16 @@ d'environnement personnel (dotfiles, PATH…).
 
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
+### Corrigé
+- **Firmwares IMU ESP32-S3 (`esp32-s3-va-imu-sender`,
+  `esp32-s3-va-imu-calibration`) : `platform` fixée à `espressif32@6.8.1`.**
+  Le framework Arduino était fixé en 3.0.1 mais pas la plateforme :
+  PlatformIO installait espressif32 9.0.0, dont l'`esptool` est un programme
+  compilé que le script d'Arduino 3.0.1 lance avec Python (`SyntaxError:
+  source code cannot contain null bytes` en créant `bootloader.bin`).
+  Compilation des deux firmwares constatée depuis la session
+  `uconsole-nixos` ; pas essayé sur une vraie carte.
+
 ## 2026-12-30
 
 ### Ajouté
