@@ -5,12 +5,13 @@ Buildroot. Diagnostic établi le 2026-09-14 (cross-compilation + exécution
 sous `qemu-arm-static` contre le rootfs généré). Référencé depuis
 `.github/prompts/vanassistant.prompt.md` (§1, §12, §13).
 
-**Résumé** : SAM synthétise sur ARM sans rien changer ; miniaudio compile et
-tourne mais tombe sur son backend `Null` (silencieux) parce que l'image n'a
-pas `libasound.so.2`. Le TTS est **câblé dans l'app depuis le 2026-09-14**
-(`src/tts/SamMiniaudio`, §1) : sur le Pi la bouche du Scout bouge et le
-sous-titre défile, mais rien ne sort. Le blocage restant est une décision
-matérielle : le Zero W n'a pas de sortie audio (§4).
+**Résumé** : SAM synthétise sur ARM sans rien changer ; le TTS est **câblé
+dans l'app depuis le 2026-09-14** (`src/tts/SamMiniaudio`, §1). Depuis le
+2026-09-15 l'image a `alsa-lib` (§4.1 fait) et **la voix a été entendue sous
+QEMU** à travers ALSA et une carte USB émulée (§7) — sur le Pi, il reste à
+charger le module de la sortie choisie avant l'app (§4.3, décision D2 de
+`plan-pi.md`) et la sortie physique elle-même (§4.4, décision D3) : le Zero W
+n'a pas de sortie audio.
 
 ## 1. Ce qui existe dans le code
 
@@ -80,29 +81,31 @@ OK
 | Composant | Compile sur ARM | Sur l'image actuelle | Manque |
 | --- | --- | --- | --- |
 | SAM (C pur, aucune dépendance, écrit pour un C64) | ✅ | ✅ synthèse OK | rien — l'ARM11 à 1 GHz suffit largement |
-| miniaudio | ✅ zéro dépendance à la compilation : il `dlopen("libasound.so.2")` à l'exécution et n'inclut `<alsa/asoundlib.h>` que sous `MA_NO_RUNTIME_LINKING` | ⚠️ backend `Null` | `libasound.so.2` + `/usr/share/alsa/alsa.conf` dans le rootfs |
+| miniaudio | ✅ zéro dépendance à la compilation : il `dlopen("libasound.so.2")` à l'exécution et n'inclut `<alsa/asoundlib.h>` que sous `MA_NO_RUNTIME_LINKING` | ✅ depuis le 2026-09-15 : `libasound.so.2`, `alsa.conf`, `cards/*.conf` dans le rootfs (§4.1), backend `ALSA` vu sous QEMU | rien — sans carte au démarrage de l'app il retombe sur `Null` (§4.3) |
 | Kernel (`output/build/linux-custom/.config`, 6.1.93+) | — | ✅ `CONFIG_SND=m`, `CONFIG_SND_BCM2835=m` (`snd-bcm2835.ko` dans `vanassistant_overlay/lib/modules/`), `CONFIG_SND_USB_AUDIO=m`, `CONFIG_SND_BCM2835_SOC_I2S=m`, `CONFIG_SND_SOC_PCM5102A=m` | rien à recompiler, mais **aucun module son n'est chargé au boot** : devtmpfs sans mdev hotplug, `S01a_vanassistant` ne fait aucun `modprobe` |
 | Firmware Pi (`board/vanassistant-rpi0w/config.txt`) | — | ❌ pas de `dtparam=audio=on` | les overlays `audremap.dtbo`, `hifiberry-dac.dtbo`, `audioinjector-bare-i2s.dtbo` sont déjà dans `output/images/rpi-firmware/overlays/` |
 | Sortie physique | — | ❌ le Zero W n'a **ni jack ni DAC** | voir §4.4 |
 
-Le defconfig `vanassistant_rpi0w_defconfig` ne contient aucun paquet audio
-(seulement busybox, xz, kmod, rpi-firmware).
+Le defconfig `vanassistant_rpi0w_defconfig` contient `alsa-lib` et
+`alsa-utils` (`aplay`, `amixer`, `speaker-test`) depuis le 2026-09-15 ; il a
+été resynchronisé au passage avec le `.config` effectif (libpng, rootfs
+128 MiB, CPIO, pas de getty), qui divergeait depuis août 2025.
 
 ## 4. Ce qu'il faut pour entendre du son (tout côté `~/sdk/buildroot`)
 
 Rien de tout cela ne touche au dépôt `vanassistant`.
 
-### 4.1 Buildroot
+### 4.1 Buildroot — ✅ fait le 2026-09-15
 
 - `BR2_PACKAGE_ALSA_LIB=y` → `libasound.so.2` + `/usr/share/alsa/alsa.conf`
-  (~1,5 Mo dans un rootfs de 120 Mo). Sans `alsa.conf`, libasound se charge
-  mais n'ouvre aucun device.
-- Optionnel mais recommandé pour tester à la main avant de toucher l'app :
-  `BR2_PACKAGE_ALSA_UTILS=y` + `BR2_PACKAGE_ALSA_UTILS_APLAY=y` +
-  `BR2_PACKAGE_ALSA_UTILS_AMIXER=y` (`aplay -l`, `speaker-test`).
-- Modifier le defconfig (pas `.config`, cf. prompt §13.6) puis
-  `make vanassistant_rpi0w_defconfig && make` — `rootfs.ext4` et `sdcard.img`
-  sont régénérés.
+  et `cards/*.conf` (~1,5 Mo dans un rootfs de 128 Mo). Sans `alsa.conf`,
+  libasound se charge mais n'ouvre aucun device.
+- `BR2_PACKAGE_ALSA_UTILS=y` + `APLAY`, `AMIXER`, `SPEAKER_TEST` (`aplay -l`,
+  `speaker-test`) pour tester à la main ; `alsamixer`/`alsactl` (défauts du
+  paquet) tirent `ncurses`.
+- Fait dans le defconfig puis `make vanassistant_rpi0w_defconfig && make`
+  (`va_buildroot.sh build-image`, ~2 min) — `rootfs.ext2` et `sdcard.img`
+  régénérés. **Pas encore flashé sur le Pi.**
 
 ### 4.2 `config.txt`
 
@@ -112,7 +115,13 @@ Rien de tout cela ne touche au dépôt `vanassistant`.
 ### 4.3 Chargement des modules
 
 Pas de mdev/udev : ajouter dans `S01a_vanassistant` (ou un `S02modules`)
-avant de lancer l'app, selon la sortie :
+avant de lancer l'app, selon la sortie. **Attention à l'ordre** : miniaudio
+choisit son device dans `ma_device_init()` au démarrage de l'app et ne
+réessaie jamais — si la carte n'existe pas encore (module pas chargé, USB
+pas énuméré), c'est le backend `Null` pour toute la session. Le lanceur QEMU
+(§7) fait `modprobe` puis attend `/dev/snd/pcmC0D0p` avant de lancer l'app ;
+le lanceur du Pi devra faire pareil (le PWM/I2S sont là dès le boot, un DAC
+USB s'énumère plus tard).
 
 ```sh
 modprobe snd-bcm2835          # PWM / HDMI
@@ -159,7 +168,8 @@ et le device trouvés par miniaudio. Attendu après §4.1-4.3 : `backend: ALSA`,
    (`VanAssistantApp::ProcessJ7SayTextPacketData()`). La version CAN
    (`docs/plan-migration-canbus.md`, décision D7 « Texte TTS », flag
    `tts_busy` ← `IDrzSam::IsSpeaking()`) reste au plan.
-5. Buildroot : §4, puis `va_buildroot.sh` pour l'image.
+5. Buildroot : §4.1 ✅ (2026-09-15, image régénérée, à flasher) ; §4.2-4.4
+   attendent D2/D3 (`plan-pi.md`).
 
 ## 6. Pièges connus de la lib SAM (copie de la démo)
 
@@ -181,3 +191,26 @@ et le device trouvés par miniaudio. Attendu après §4.1-4.3 : `backend: ALSA`,
 - Format de sortie fixe : u8 mono 22 050 Hz, silence = `0x80`.
 - miniaudio sur Linux : linker `-lpthread -ldl -lm` ; `MA_NO_RUNTIME_LINKING`
   obligerait à avoir les en-têtes ALSA dans le sysroot — ne pas le définir.
+
+## 7. Son sous QEMU (2026-09-15) — la chaîne ALSA validée sans le Pi
+
+`va_qemu.sh` (skill `vanassistant-qemu`) ajoute une carte USB émulée
+(`-device usb-audio`, derrière le `dwc_otg` comme le clavier ; les transferts
+isochrones passent malgré le FIQ désactivé), un lanceur qui fait `modprobe
+snd-usb-audio` et attend la carte (elle s'énumère ~4 s après le boot), et une
+sortie hôte : PulseAudio de WSLg (`play`, `run`) ou un WAV
+(`build.qemu/audio.wav`, `headless`, avec la durée non silencieuse imprimée).
+Résultat, avec `libasound` dans l'image :
+
+```
+ALSA:  0 [Audio          ]: USB-Audio - QEMU USB Audio (after 4s)
+SamMiniaudio: ALSA backend, device "Default Audio Device"
+audio : 64.6 s enregistrées (44100 Hz, 2 canaux, 16 bits), 0.5 s non silencieuses
+```
+
+et le WAV contient la voix SAM (« hell » tapé dans la console PGE : souffle
+du « h », voyelle voisée, « ll » — tracé et vérifié). Ce qui est prouvé :
+SAM → file → callback miniaudio → libasound (`default` → `plug`/`dmix` de
+`cards/USB-Audio.conf`) → `snd-usb-audio` → sortie, sur ARM, dans le vrai
+rootfs. Ce qui ne l'est pas : la sortie du Pi (§4.4) et sa cadence réelle
+(TCG hache le son, aucune mesure de latence).

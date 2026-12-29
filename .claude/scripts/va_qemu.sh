@@ -8,7 +8,8 @@
 #
 #   va_qemu.sh play [--stats]        — POUR TESTER À LA MAIN : build (flags de prod, ou stats), vérifie que le
 #                                      binaire est à jour par rapport aux sources des deux dépôts, image, puis
-#                                      QEMU avec fenêtre en arrière-plan (console série → build.qemu/serial.log)
+#                                      QEMU avec fenêtre en arrière-plan (console série → build.qemu/serial.log,
+#                                      son → PulseAudio de WSLg)
 #   va_qemu.sh stop                  — arrête le QEMU lancé par `play`
 #   va_qemu.sh build [--stats]       — cross-compile (toolchain Buildroot) dans build.qemu/app ; --stats = DRZENGINE_FRAME_STATS=ON
 #   va_qemu.sh check-binary          — le binaire de build.qemu/app est-il plus récent que toutes les sources ? + état git des deux dépôts
@@ -16,7 +17,8 @@
 #   va_qemu.sh headless [sec] [n] [touches]
 #                                    — boot sans fenêtre pendant `sec` s (60), puis `touches` (noms `sendkey` du
 #                                      moniteur QEMU, séparés par des espaces, ex. "1" ou "2 esc") envoyées au
-#                                      clavier USB émulé, puis `n` captures PNG (2), console dans build.qemu/serial.log
+#                                      clavier USB émulé, puis `n` captures PNG (2), console dans build.qemu/serial.log,
+#                                      son de l'invité enregistré dans build.qemu/audio.wav (durée non silencieuse imprimée)
 #   va_qemu.sh run                   — boot avec fenêtre (WSLg) et console série sur le terminal ; Ctrl-A X pour quitter
 #   va_qemu.sh all [sec] [n] [touches] — build --stats + image + headless (validation automatique avec captures)
 #   va_qemu.sh build-bench           — widgetbench + gfx3dbench (saveur framebuffer, BENCH_FB=ON) + fbpresentbench :
@@ -52,7 +54,18 @@
 #     dwc_otg.fiq_fsm_enable=0 dwc_otg.nak_holdoff=0. Le clavier apparaît en
 #     /dev/input/event0 ~1 s APRÈS le démarrage de l'app (S01a_vanassistant
 #     précède tout), d'où le rescan périodique de /dev/input dans
-#     FramebufferPlatform.h.
+#     FramebufferPlatform.h ;
+#   - le son : raspi0 n'émule ni le PWM ni l'audio par mailbox, la seule carte
+#     possible est une carte USB émulée (-device usb-audio) derrière le même
+#     contrôleur ; son pilote snd-usb-audio est en module et rien ne le charge
+#     (pas de mdev), donc le lanceur injecté fait le modprobe et attend la
+#     carte avant de lancer l'app (miniaudio choisit son device au démarrage,
+#     sans carte il tombe sur le backend Null). Côté hôte : PulseAudio de WSLg
+#     (/mnt/wslg/PulseServer) pour `play` / `run`, un fichier WAV
+#     (build.qemu/audio.wav) pour `headless`, dont le script mesure la part
+#     non silencieuse ;
+#   - le curseur de la console virtuelle clignote sur le framebuffer :
+#     vt.global_cursor_default=0, comme dans le cmdline.txt du Pi.
 set -euo pipefail
 
 VA_REPO="${VA_REPO:-$HOME/dev/vanassistant}"
@@ -66,7 +79,7 @@ QEMU_ROOTFS="$QEMU_DIR/rootfs.img"
 QEMU_BIN="${QEMU_BIN:-qemu-system-arm}"
 KERNEL="$BR_IMAGES/zImage"
 DTB="$BR_IMAGES/bcm2708-rpi-zero-w.dtb"
-APPEND="console=ttyAMA1,115200 root=/dev/mmcblk0 rootwait rw loglevel=4 initcall_blacklist=bcm2835_power_driver_init bcm2708_fb.fbwidth=320 bcm2708_fb.fbheight=240 bcm2708_fb.fbdepth=16 dwc_otg.fiq_enable=0 dwc_otg.fiq_fsm_enable=0 dwc_otg.nak_holdoff=0"
+APPEND="console=ttyAMA1,115200 root=/dev/mmcblk0 rootwait rw loglevel=4 initcall_blacklist=bcm2835_power_driver_init bcm2708_fb.fbwidth=320 bcm2708_fb.fbheight=240 bcm2708_fb.fbdepth=16 dwc_otg.fiq_enable=0 dwc_otg.fiq_fsm_enable=0 dwc_otg.nak_holdoff=0 vt.global_cursor_default=0"
 
 log()  { printf '\033[1;36m▸\033[0m %s\n' "$*" >&2; }
 warn() { printf '\033[1;33m⚠\033[0m %s\n' "$*" >&2; }
@@ -76,11 +89,53 @@ require_file() { [ -e "$1" ] || err "chemin introuvable : $1"; }
 nproc_safe() { command -v nproc >/dev/null 2>&1 && nproc || echo 4; }
 
 # Arguments communs (tableau : la ligne de commande noyau contient des espaces).
+# $1 : sortie audio de la carte USB émulée — pa (PulseAudio de WSLg, pour
+# écouter), wav (enregistrée dans $QEMU_WAV, pour vérifier sans écouter),
+# none (défaut : la carte existe, le son est jeté). La variable QEMU_AUDIO
+# force la sortie quelle que soit la commande (QEMU_AUDIO=pa … headless).
 QEMU_ARGS=()
+QEMU_WAV="$QEMU_DIR/audio.wav"
+PULSE_SOCK="${PULSE_SOCK:-/mnt/wslg/PulseServer}"
 set_qemu_args() {
+    local audio="${QEMU_AUDIO:-${1:-none}}" audiodev
+    case "$audio" in
+        pa)  if [ -S "$PULSE_SOCK" ]; then audiodev="pa,id=snd0,server=unix:$PULSE_SOCK"
+             else warn "pas de serveur PulseAudio ($PULSE_SOCK) : son jeté"; audiodev="none,id=snd0"; fi ;;
+        wav) rm -f "$QEMU_WAV"; audiodev="wav,id=snd0,path=$QEMU_WAV" ;;
+        *)   audiodev="none,id=snd0" ;;
+    esac
     QEMU_ARGS=(-M raspi0 -kernel "$KERNEL" -dtb "$DTB"
                -drive "file=$QEMU_ROOTFS,format=raw,if=sd" -append "$APPEND"
-               -device usb-kbd -icount shift=auto,sleep=on -no-reboot)
+               -device usb-kbd -device usb-audio,audiodev=snd0 -audiodev "$audiodev"
+               -icount shift=auto,sleep=on -no-reboot)
+}
+
+# Le WAV enregistré par `headless` : durée et part non silencieuse (le
+# backend wav de QEMU écrit du s16 ; le silence de SAM y est 0).
+report_wav() {
+    [ -s "$QEMU_WAV" ] || { warn "aucun son enregistré ($QEMU_WAV absent ou vide)"; return 0; }
+    python3 - "$QEMU_WAV" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+if d[:4] != b'RIFF' or d[8:12] != b'WAVE': sys.exit(f"pas un WAV : {sys.argv[1]}")
+pos, fmt, data = 12, None, b''
+while pos + 8 <= len(d):
+    tag, size = d[pos:pos+4], struct.unpack('<I', d[pos+4:pos+8])[0]
+    body = d[pos+8:pos+8+size]
+    if tag == b'fmt ': fmt = struct.unpack('<HHIIHH', body[:16])
+    elif tag == b'data': data = body
+    pos += 8 + size + (size & 1)
+if not fmt: sys.exit("WAV sans bloc fmt")
+_, ch, rate, _, _, bits = fmt
+n = len(data) // (ch * bits // 8)
+loud = 0
+if bits == 16 and n:
+    samples = struct.unpack('<%dh' % (n * ch), data[:n * ch * 2])
+    frames_per_10ms = rate * ch // 100
+    for i in range(0, len(samples), frames_per_10ms):
+        if max((abs(v) for v in samples[i:i + frames_per_10ms]), default=0) > 512: loud += 1
+print(f"audio : {n / rate:.1f} s enregistrées ({rate} Hz, {ch} canaux, {bits} bits), {loud / 100:.1f} s non silencieuses")
+PY
 }
 
 cmd_check() {
@@ -245,10 +300,22 @@ cmd_check_binary() {
 
 # Lanceur remplaçant S01a_vanassistant : l'app en arrière-plan, sa sortie sur
 # la console série, et son code de sortie s'il meurt.
+# Le lanceur injecté à la place de S01a_vanassistant : charge snd-usb-audio
+# (module, rien ne le charge sinon) et attend la carte USB émulée, qui
+# s'énumère ~1 s après ce script — miniaudio choisit son device au démarrage
+# de l'app, sans carte il tombe sur le backend Null pour toute la session.
 launcher() {
     cat <<'SH'
 #! /bin/sh
 echo "Launching vanassistant (qemu harness)..."
+modprobe snd-usb-audio 2> /dev/console || echo "modprobe snd-usb-audio failed" > /dev/console
+i=0
+while [ ! -e /dev/snd/pcmC0D0p ] && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
+if [ -e /dev/snd/pcmC0D0p ]; then
+    echo "ALSA: $(sed -n 1p /proc/asound/cards) (after ${i}s)" > /dev/console
+else
+    echo "ALSA: no sound card after ${i}s, the app will use the Null backend" > /dev/console
+fi
 cd /opt/vanassistant
 ( ./vanassistant > /dev/console 2>&1; echo "vanassistant exited with status $?" > /dev/console ) &
 SH
@@ -297,8 +364,8 @@ cmd_headless() {
     local secs="${1:-60}" shots="${2:-2}" keys="${3:-}"
     local mon="$QEMU_DIR/monitor.sock" log="$QEMU_DIR/serial.log"
     rm -f "$mon" "$log" "$QEMU_DIR"/shot*.ppm "$QEMU_DIR"/shot*.png
-    log "Boot headless ${secs}s${keys:+, touches « $keys »}, ${shots} capture(s) à la fin, console → $log"
-    set_qemu_args
+    log "Boot headless ${secs}s${keys:+, touches « $keys »}, ${shots} capture(s) à la fin, console → $log, son → $QEMU_WAV"
+    set_qemu_args wav
     "$QEMU_BIN" "${QEMU_ARGS[@]}" -display none -serial "file:$log" -monitor "unix:$mon,server,nowait" >"$QEMU_DIR/qemu.err" 2>&1 &
     local pid=$!
     sleep 2
@@ -315,8 +382,11 @@ def drain():
 drain()
 # Touches sur le clavier USB émulé, 1 s d'écart : la page menu revient toute
 # seule après 5 s, les captures qui suivent doivent tomber dans ce délai.
+# Maintenues 700 ms (défaut 100) : l'invité tourne à 3-4 FPS sous TCG (moins
+# encore avec le fil audio) et PGE ne voit une touche que si elle est encore
+# enfoncée à la fin d'une frame.
 for k in keys:
-    s.send(f'sendkey {k}\n'.encode()); time.sleep(1); drain()
+    s.send(f'sendkey {k} 700\n'.encode()); time.sleep(1); drain()
 for i in range(n):
     s.send(f'screendump {out}/shot{i}.ppm\n'.encode()); time.sleep(3); drain()
 s.send(b'quit\n'); time.sleep(1); s.close()
@@ -329,19 +399,21 @@ PY
     echo "── console (lignes utiles) ──"
     grep -a -E "PGE Framebuffer: [0-9]|fbg_fbdevSetup: '/dev" "$log" || warn "pas de ligne d'ouverture du framebuffer : l'app n'a pas démarré ?"
     grep -a "PGE Framebuffer: keyboard" "$log" || warn "l'app n'a pas ouvert le clavier USB émulé (/dev/input/event*)"
+    grep -a -E "^ALSA:|SamMiniaudio:|modprobe" "$log" || true
     grep -a -E "exited with status|Unhandled fault|Internal error|Segmentation|not supported" "$log" || true
     grep -a "frame stats" "$log" | tail -3 || true
     echo "── FPS : $(grep -a -c 'FPS:' "$log") lignes, dernière $(grep -a 'FPS:' "$log" | tail -1 | grep -o 'FPS: [0-9]*') ──"
     if [ "$shots" -ge 2 ] && cmp -s "$QEMU_DIR/shot0.ppm" "$QEMU_DIR/shot1.ppm"; then
         warn "les deux dernières captures sont identiques : app figée ou page statique"
     fi
+    report_wav
     ok "captures : $(ls "$QEMU_DIR"/shot*.png 2>/dev/null | tr '\n' ' ')"
 }
 
 cmd_run() {
     cmd_check; require_file "$QEMU_ROOTFS"
     log "Boot avec fenêtre ; console série sur ce terminal (Ctrl-A X pour quitter QEMU)"
-    set_qemu_args
+    set_qemu_args pa
     exec "$QEMU_BIN" "${QEMU_ARGS[@]}" -display gtk -serial mon:stdio
 }
 
@@ -355,7 +427,7 @@ cmd_play() {
     cmd_image
     local log="$QEMU_DIR/serial.log"
     rm -f "$log"
-    set_qemu_args
+    set_qemu_args pa
     nohup "$QEMU_BIN" "${QEMU_ARGS[@]}" -display gtk -serial "file:$log" >"$QEMU_DIR/qemu.err" 2>&1 &
     echo $! > "$QEMU_DIR/qemu.pid"
     disown
@@ -367,6 +439,7 @@ cmd_play() {
         sleep 1
     done
     grep -a -E "PGE Framebuffer: [0-9]" "$log" || warn "pas encore de ligne d'ouverture du fb dans $log"
+    grep -a -E "^ALSA:|SamMiniaudio:" "$log" || true
     ok "console série : $log — arrêter : va_qemu.sh stop (ou fermer la fenêtre)"
 }
 

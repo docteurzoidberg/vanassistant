@@ -23,7 +23,9 @@ dates binaire/source, l'état git des deux dépôts, la ligne `PGE Framebuffer`,
 et comment arrêter (`va_qemu.sh stop` ou fermer la fenêtre). Ne pas lancer
 `headless` en plus, ne pas prendre de captures : il regarde lui-même. Le
 clavier de la fenêtre est un clavier USB émulé que l'app lit par evdev :
-`1`..`4` = K1..K4 (menu), `F1` console PGE, `Q` quitte.
+`1`..`4` = K1..K4 (menu), `F1` console PGE, `Q` quitte. Le son sort sur le
+PulseAudio de WSLg (carte USB émulée, voir « Son ») : relayer aussi la ligne
+`ALSA:` du lanceur et la ligne `SamMiniaudio:` (backend `ALSA` attendu).
 
 Si `check-binary` dit « binaire plus ancien qu'une source », c'est que la
 compilation a échoué (elle est incrémentale et fait foi) : montrer l'erreur.
@@ -62,6 +64,27 @@ chiffres : lot 0 de `drzengine/docs/plan-optimisation-pi-fb.md`, sur le Pi.
 .claude/scripts/va_qemu.sh bench [frames]   # les trois bancs dans l'invité à la place de l'app, --verify contre les enregistrements x86, capture de la mire
 ```
 
+## Son
+
+`raspi0` n'émule ni le PWM ni l'audio par mailbox : la seule carte possible
+est une carte USB émulée (`-device usb-audio`, derrière le même contrôleur
+`dwc_otg` que le clavier ; ses transferts isochrones passent, vérifié).
+Côté invité, `snd-usb-audio` est un module que rien ne charge (pas de mdev)
+et miniaudio choisit son device **au démarrage de l'app** (sans carte →
+backend `Null` pour toute la session) : le lanceur injecté fait le `modprobe`,
+attend `/dev/snd/pcmC0D0p` (≤ 15 s, la carte s'énumère ~4 s après) et écrit
+`ALSA: 0 [Audio]: USB-Audio - QEMU USB Audio (after 4s)` sur la console
+série ; l'app suit avec `SamMiniaudio: ALSA backend, device "Default Audio
+Device"`. Côté hôte : `play` / `run` → `-audiodev pa` sur
+`/mnt/wslg/PulseServer` (variable `PULSE_SOCK` ; sans serveur, son jeté avec
+un avertissement) ; `headless` / `all` → `-audiodev wav` dans
+`build.qemu/audio.wav`, et le script imprime `audio : N s enregistrées, M s
+non silencieuses` — `headless 50 2 "f1 h e l l o ret"` doit donner ~0,5 s
+non silencieuses, la voix SAM (à écouter ou à tracer depuis le WAV, s16
+44,1 kHz stéréo). L'image doit contenir `alsa-lib` (defconfig Buildroot,
+depuis le 2026-09-15) : sans `libasound.so.2` miniaudio reste sur `Null`.
+Le son sous TCG est haché (horloge `-icount`) : test fonctionnel, rien de plus.
+
 `bench` est la preuve fonctionnelle des bancs du lot 0 du plan PI_FB : ils
 tournent sur ARM, `widgetbench` rend `menu | road | park` et `gfx3dbench`
 `J7_body.obj` **bit-identiques à x86** (30 frames hashées, 8 frames entières
@@ -99,9 +122,13 @@ passe `-DVA_BUILDROOT_COPY_TO_OVERLAY=OFF` pour désactiver la copie
 - Sans touche envoyée, l'app reste sur sa page de démarrage (`road`) : c'est
   la page qui exerce sprites `MASK`, spans `ALPHA`, boussole, chiffres et
   texte. Le 3ᵉ argument de `headless` (noms `sendkey` du moniteur QEMU :
-  `1`, `2`, `esc`, `f1`…) est envoyé au clavier émulé 1 s par touche avant
-  les captures ; `1` ouvre le menu (`BACK IN n` visible, il revient tout seul
-  après 5 s — les captures doivent tomber avant).
+  `1`, `2`, `esc`, `f1`, `ret`…) est envoyé au clavier émulé 1 s par touche
+  avant les captures, chaque touche maintenue 700 ms (l'invité tourne à
+  ~4 FPS : un appui plus court qu'une frame n'est pas vu par PGE) ; `1`
+  ouvre le menu (`BACK IN n` visible, il revient tout seul après 5 s — les
+  captures doivent tomber avant) ; `f1 h i ret esc` ouvre la console PGE,
+  y tape `hi`, l'envoie (`Command: hi` sur la console série) et la referme —
+  sans `esc`, la capture montre la console dessinée par-dessus la page.
 
 ## Particularités de QEMU raspi0 (gérées par le script, à ne pas redécouvrir)
 
@@ -114,6 +141,9 @@ passe `-DVA_BUILDROOT_COPY_TO_OVERLAY=OFF` pour désactiver la copie
 | `Image size must be a power of 2` | émulation SD | `rootfs.ext2` (128 MiB) sert de carte non partitionnée, `root=/dev/mmcblk0` |
 | `FBIO_WAITFORVSYNC` revient immédiatement | tag mailbox `SET_VSYNC` non émulé | rien ; sur le Pi il bloque jusqu'au vsync |
 | boot bloqué à `usb 1-1: new full-speed USB device number 2 using dwc_otg`, jamais de rootfs | le pilote `dwc_otg` du noyau (celui du Pi, `CONFIG_USB_DWCOTG=y`) utilise le FIQ, que QEMU n'émule pas | `dwc_otg.fiq_enable=0 dwc_otg.fiq_fsm_enable=0 dwc_otg.nak_holdoff=0` ; le clavier est `-device usb-kbd` derrière ce contrôleur |
+| curseur de la console virtuelle qui clignote sur le framebuffer | fbcon prend `/dev/fb0` (tty1) même si la console est sur la série | `vt.global_cursor_default=0`, comme dans le `cmdline.txt` du Pi |
+| `SamMiniaudio: Null backend` alors que la carte USB est là | la carte s'énumère après le démarrage de l'app, ou `libasound.so.2` manque dans le rootfs | lanceur injecté : `modprobe snd-usb-audio` + attente de `/dev/snd/pcmC0D0p` ; `alsa-lib` dans le defconfig |
+| touche envoyée par `sendkey` jamais vue par l'app | appui + relâchement dans la même frame (3-4 FPS sous TCG), PGE ne voit rien | `sendkey k 700` (maintenue 700 ms) |
 
 Historique : mis en place le 2026-09-15 pour valider le nouveau `DisplayFrame`
 de drzengine sans le Pi (journal du plan d'optimisation PI_FB).

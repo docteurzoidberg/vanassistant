@@ -87,10 +87,13 @@ les règles de travail et les renvois.
   → `PageAssistant::Say()` → `IDrzSam::Say()`. La mâchoire du Scout suit
   `GetLevel()`, le sous-titre (`TTSTextAnimator`) suit `GetCurrentText()` et
   retient la voix (`Hold()`). Hors de `src/vanassistant/` pour que les bancs
-  ne l'embarquent pas (`IDrzSam*` nul → page muette). Sur le Pi l'image n'a
-  pas encore `libasound` : miniaudio tombe sur son backend `Null`, la bouche
-  bouge mais rien ne sort — prérequis Buildroot et sortie physique dans
-  `docs/audio-pi.md`.
+  ne l'embarquent pas (`IDrzSam*` nul → page muette). L'image Buildroot a
+  `alsa-lib` depuis le 2026-09-15 et la chaîne SAM → miniaudio → ALSA →
+  `snd-usb-audio` a été **entendue sous QEMU** (`va_qemu.sh`, carte USB
+  émulée, `docs/audio-pi.md` §7). Sur le Pi il manque encore la sortie
+  physique et le chargement du module avant l'app (miniaudio choisit son
+  device au démarrage : sans carte, backend `Null` pour toute la session) —
+  `docs/audio-pi.md` §4, décisions D2/D3 de `docs/plan-pi.md`.
 - **Série : partiellement décodé.** `SerialProtocol::ReadSerial()` ne
   dispatche que `J7_IMU`, `J7_SAY_TEXT`, `J7_DASHBOARD` ; les cinq handlers de
   `VanAssistantApp` sont vides ; les firmwares `embedded/` ont des copies

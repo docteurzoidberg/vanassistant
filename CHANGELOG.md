@@ -23,6 +23,24 @@ d'environnement personnel (dotfiles, PATH…).
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
 ### Ajouté
+- **`alsa-lib` + `alsa-utils` dans l'image Buildroot** (A1 de
+  `docs/plan-pi.md`, `docs/audio-pi.md` §4.1) : `BR2_PACKAGE_ALSA_LIB`,
+  `ALSA_UTILS` (+ `aplay`, `amixer`, `speaker-test`) dans
+  `vanassistant_rpi0w_defconfig`, image régénérée (`va_buildroot.sh
+  build-image`, rootfs 128 MiB + `sdcard.img`), pas encore flashée. Le
+  defconfig a été **resynchronisé avec le `.config` effectif** au passage
+  (`make savedefconfig`) : depuis août 2025 il lui manquait `libpng` (loader
+  PNG de PGE — le régénérer tel quel aurait cassé l'app), le rootfs 128 MiB,
+  le CPIO et l'absence de getty. Pièges §13.6 du prompt mis à jour.
+- **Son dans le harnais QEMU** (`va_qemu.sh`, skill `vanassistant-qemu`
+  « Son ») : carte USB émulée (`-device usb-audio`, seul matériel audio
+  possible sur `raspi0`), lanceur injecté qui fait `modprobe snd-usb-audio`
+  et attend `/dev/snd/pcmC0D0p` (≤ 15 s ; miniaudio choisit son device au
+  démarrage de l'app, sans carte c'est `Null` pour toute la session), sortie
+  hôte PulseAudio de WSLg pour `play` / `run` (`PULSE_SOCK`, son jeté avec
+  avertissement si absent) ou WAV `build.qemu/audio.wav` pour `headless` /
+  `all`, dont le script imprime la durée non silencieuse. Les lignes
+  `ALSA:` et `SamMiniaudio:` sont relayées.
 - **`docs/plan-pi.md` — la todo « cible »** : tout ce qui ne peut se faire ou
   se valider que sur le Pi ou dans sa distribution Buildroot, en un seul
   tableau « Progression » (entrées, lot 0 du plan PI_FB, audio, série,
@@ -71,6 +89,19 @@ d'environnement personnel (dotfiles, PATH…).
     Pi dans `docs/plan-pi.md` §4.
 
 ### Corrigé
+- **Curseur de la console virtuelle qui clignotait sur le framebuffer sous
+  QEMU** : fbcon prend `/dev/fb0` (tty1) même avec la console sur la série.
+  `vt.global_cursor_default=0` sur la ligne de commande noyau de
+  `va_qemu.sh`, comme dans le `cmdline.txt` du Pi.
+- **`va_qemu.sh headless … touches` perdait des touches** : `sendkey` du
+  moniteur maintient une touche 100 ms, l'invité tourne à 3-4 FPS sous TCG et
+  PGE ne voit un appui que s'il est encore enfoncé à la fin d'une frame —
+  appui et relâchement dans la même frame, rien ne remonte (`headless 40 2
+  1` marchait par chance). Le script maintient désormais chaque touche
+  700 ms. Même mécanisme dans `FramebufferPlatform.h` sur le Pi : un appui
+  plus court qu'une frame (bouton GPIO tapé sec sur une page lente) sera
+  perdu tant que le drain evdev ne diffère pas le relâchement à la frame
+  suivante — non corrigé côté moteur.
 - **Carrés blancs sur la page `road` en framebuffer** (flèche de cap de la
   boussole, icônes Σ / » du widget distance ; signalé sur le Pi) — B14 de
   `docs/plan_bugfixes.md`. Les sprites `compassarrow`, `compassdir` et
@@ -91,6 +122,22 @@ d'environnement personnel (dotfiles, PATH…).
   `docs/plan-pi.md` (I1–I3).
 
 ### Validé
+- **La voix SAM sort par ALSA sur ARM, dans le vrai rootfs** (sous QEMU,
+  `docs/audio-pi.md` §7) : `va_qemu.sh headless 50 2 "f1 h e l l o ret"` →
+  `ALSA: 0 [Audio]: USB-Audio - QEMU USB Audio (after 4s)`, `SamMiniaudio:
+  ALSA backend, device "Default Audio Device"`, `Command: hell` (une touche
+  perdue, d'où le passage à 700 ms), et `build.qemu/audio.wav` contient la
+  voix (souffle du « h », voyelle voisée, « ll » — tracé). Les transferts
+  isochrones passent par le modèle dwc2 de QEMU malgré le FIQ désactivé.
+  Chaîne prouvée : SAM → file → callback miniaudio → libasound (`plug`/`dmix`)
+  → `snd-usb-audio`. Non prouvé : la sortie physique du Pi (D3) et la cadence
+  réelle (TCG hache le son).
+- **La console PGE (F1) s'affiche sur le framebuffer** (drzengine :
+  `DrawDecal` logiciel dans `LinuxFBGRenderer`, la console de PGE ne se
+  dessine qu'en decals) : `va_qemu.sh headless 45 2 "f1 h i ret esc"` →
+  fond bleu translucide, invite `>hi` et curseur par-dessus la page `road`,
+  `Command: hi` sur la console série, page intacte après ESC. Fonctionnel
+  seulement, pas encore vu sur le Pi.
 - **Le rendu ARM est bit-identique à x86** (sous QEMU `raspi0`, VFPv2
   émulé) : `va_qemu.sh bench 30` → `widgetbench --verify` identique sur
   `menu | road | park` (30 frames hashées, 8 entières comparées) et

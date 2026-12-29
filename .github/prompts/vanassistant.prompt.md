@@ -470,8 +470,10 @@ configuration **effective** est celle qui vit directement sous
 - Overlay rootfs : `~/sdk/buildroot/vanassistant_overlay`
 - Post‑build : `board/vanassistant-rpi0w/post-build.sh`
 - Post‑image : `board/vanassistant-rpi0w/post-image.sh`
-- Rootfs ext4, 120 MiB (`.config` réel : 128 MiB)
-- Firmware Pi + `config.txt` custom, `busybox`, `xz`, `kmod`
+- Rootfs ext4, 128 MiB (+ CPIO gzip)
+- Firmware Pi + `config.txt` custom, `busybox`, `xz`, `kmod`, `libpng`
+  (loader PNG de PGE), `alsa-lib` + `alsa-utils` (`aplay`, `amixer`,
+  `speaker-test` — depuis le 2026-09-15, `docs/audio-pi.md` §4.1)
 - `hostname=vanassistant`, `root passwd=toor` (SHA-256)
 
 **`board/vanassistant-rpi0w/config.txt`** — configuration boot Pi :
@@ -606,9 +608,14 @@ ttyAMA0) puis `build-image`.
   - par `POST_BUILD` du CMake VanAssistant (`vanassistant.buildroot` → overlay)
   - par `update_vanassistant.sh` (renommage en `vanassistant` sans extension)
   → toujours utiliser `update_vanassistant.sh` pour éviter les doublons.
-- Le fichier `~/sdk/buildroot-2025.02.4/.config` diffère du defconfig
-  (rootfs 128 MiB vs 120 MiB, options CPIO ajoutées). Toujours re‑générer
-  via `make vanassistant_rpi0w_defconfig` avant modifications.
+- Le defconfig est la source de vérité et `.config` en est régénéré
+  (`make vanassistant_rpi0w_defconfig`). Ils ont divergé d'août 2025 au
+  2026-09-15 (`.config` avait libpng, 128 MiB, CPIO, pas de getty — pas le
+  defconfig) : resynchronisés par `make savedefconfig` ce jour-là. Avant de
+  toucher au defconfig, vérifier qu'ils sont toujours alignés
+  (`make savedefconfig BR2_DEFCONFIG=/tmp/d && diff configs/vanassistant_rpi0w_defconfig /tmp/d`),
+  sinon régénérer depuis le defconfig ferait perdre des paquets (libpng
+  casserait l'app).
 - Le kernel Buildroot (tarball GitHub) et le kernel custom (`~/sdk/rpi-zero/`)
   coexistent : `post-image.sh` copie les deux (`pi_kernel.img` + `va_kernel.img`)
   mais **seul le kernel désigné par `kernel=zImage` dans `config.txt` est

@@ -34,11 +34,11 @@
 | P6  | Lot 3 : baseline `gfx3dbench` sur le Pi                              | plan PI_FB §3.1                             | ⏳ après P2 |
 | P7  | Lot 4 : gouverneur `performance`, `framebuffer_depth`, cadence, drapeaux ARM | plan PI_FB §4.x                       | ⏳ après P1..P4 |
 | **Audio / TTS** (`docs/audio-pi.md`) | | | |
-| A1  | `BR2_PACKAGE_ALSA_LIB` (+ `alsa-utils` pour tester)                  | audio-pi §4.1                               | ⏳ à faire |
+| A1  | `BR2_PACKAGE_ALSA_LIB` (+ `alsa-utils` pour tester)                  | audio-pi §4.1                               | ✅ 2026-09-15 dans le defconfig, image régénérée, chaîne ALSA validée sous QEMU (audio-pi §7) ; à flasher |
 | A2  | `dtparam=audio=on` + overlay de la sortie choisie                    | audio-pi §4.2, §4.4                         | ⏳ décision D3 |
-| A3  | Modules `snd-*` chargés avant l'app                                  | audio-pi §4.3 — même mécanisme que I2 (D2)  | ⏳ après D2 |
+| A3  | Modules `snd-*` chargés avant l'app                                  | audio-pi §4.3 — même mécanisme que I2 (D2)  | ⏳ après D2 — sous QEMU le lanceur injecté fait `modprobe snd-usb-audio` + attente de la carte (l'app choisit son device au démarrage) |
 | A4  | Sortie physique (PWM + filtre, DAC I2S, DAC USB)                     | audio-pi §4.4                               | ⏳ décision D3 |
-| A5  | `samtest_arm` puis TTS de l'app entendu sur la cible (`--say`, `J7_SAY_TEXT`) | audio-pi §4.5, CLAUDE.md « TTS SAM »   | ⏳ après A1..A4 |
+| A5  | `samtest_arm` puis TTS de l'app entendu sur la cible (`--say`, `J7_SAY_TEXT`) | audio-pi §4.5, CLAUDE.md « TTS SAM »   | 🔧 entendu sous QEMU (console PGE → `SamMiniaudio: ALSA backend`, voix dans `build.qemu/audio.wav`) ; sur le Pi après A2..A4 |
 | **Série** | | | |
 | S1  | `S01a_vanassistant` lance l'app avec `--serial /dev/ttyAMA0 --bauds …` | §3 ci-dessous                             | ⏳ à faire, dépend du plan CAN (palier série) |
 | S2  | Cibles CMake `deploy` (`PI_FB` / `PI_X11`) : port série positionnel, mauvais binaire | CLAUDE.md « État du code », `docs/plan_bugfixes.md` | ⏳ bug connu |
@@ -225,6 +225,14 @@ prochain programme qui écrit dans le fb — normal.
 
 ## 9. Journal
 
+- **2026-09-15 (soir)** — A1 fait : `alsa-lib` + `alsa-utils` dans
+  `vanassistant_rpi0w_defconfig` (resynchronisé avec le `.config` effectif :
+  libpng, 128 MiB, CPIO), image régénérée. Son sous QEMU : carte USB émulée,
+  lanceur injecté qui charge `snd-usb-audio` et attend la carte, sortie
+  PulseAudio (WSLg) ou WAV ; la voix SAM sort par ALSA sur ARM dans le vrai
+  rootfs (audio-pi §7). Leçon pour A3 : miniaudio choisit son device au
+  démarrage de l'app, le module et la carte doivent être là avant. Curseur
+  fbcon éteint sous QEMU comme sur le Pi (`vt.global_cursor_default=0`).
 - **2026-09-15 (suite)** — P2/P3 préparés : bancs cross-compilés
   (`BENCH_FB=ON`, `va_qemu.sh build-bench`), `fb-present-bench` écrit, les
   trois validés sous QEMU (`va_qemu.sh bench` : rendu ARM bit-identique à

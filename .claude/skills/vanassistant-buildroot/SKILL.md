@@ -113,7 +113,12 @@ Avant tout build en cas de doute :
    obsolète, cf. §13.1 du prompt). Le vrai setup vit dans `~/sdk/buildroot`.
 4. **Modification defconfig** = modifier `~/sdk/buildroot/configs/vanassistant_rpi0w_defconfig`
    PUIS `make vanassistant_rpi0w_defconfig` dans `$BR_ROOT` pour régénérer `.config`.
-   Modifier directement `.config` = perdu au prochain reconfigure.
+   Modifier directement `.config` = perdu au prochain reconfigure. **Avant** :
+   vérifier que les deux sont alignés (`make savedefconfig BR2_DEFCONFIG=/tmp/d
+   && diff configs/vanassistant_rpi0w_defconfig /tmp/d`) — ils ont divergé
+   d'août 2025 au 2026-09-15 (libpng, 128 MiB, CPIO absents du defconfig) et
+   régénérer depuis un defconfig en retard fait perdre des paquets. Sauvegarder
+   les deux fichiers dans le scratchpad avant de toucher.
 5. **Ajout d'un fichier au rootfs** = ajouter à `~/sdk/buildroot/vanassistant_overlay/`
    PUIS `build-image` (l'overlay est réappliqué à chaque build image).
 6. **Modification config kernel** (defconfig `bcmrpi` ou patches) = requiert
