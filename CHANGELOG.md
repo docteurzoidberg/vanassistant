@@ -324,6 +324,10 @@ d'environnement personnel (dotfiles, PATH…).
   plan ; `CLAUDE.md` et le prompt y renvoient.
 
 ### Modifié
+- **`PageAssistant` nettoyée** : retrait du code de debug mort
+  (`ToggleDebug`, `DbgNextTriangle` / `DbgPrevTriangle`, `DrawTitle` vide,
+  `bShowDebug`, sans appelant) et des blocs commentés, fichier reformaté.
+  Rendu inchangé ; compile en `linux_x11`, `linux_fb` et `buildroot`.
 - **Documentation et prompts réalignés sur le code** (audit du 2026-09-14,
   doc seulement — les bugs de code relevés ne sont pas corrigés) :
   - `.github/prompts/vanassistant.prompt.md` : §1 le TTS SAM est « prévu,
