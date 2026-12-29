@@ -23,6 +23,19 @@ d'environnement personnel (dotfiles, PATH…).
 <!-- Ajouter ici les changements en cours avant la prochaine "session close" -->
 
 ### Ajouté
+- **`hardware/j7_dashboard_ioboard/`** : projet KiCad 10 de la carte
+  d'interface tableau de bord rev2 (hub d'acquisition ATmega2560 : 8
+  voyants + 2 impulsions + 2 jauges 12 V via PhotoMOS, 4 UART 3,3 V
+  configurables entrée/sortie par DIP, CAN MCP2515/TJA1050, RTC DS3231,
+  EEPROM, IMU, DC/DC Traco), copié depuis le poste Windows et converti au
+  format KiCad 10. `README.md` du dossier : architecture, brochages,
+  affectation des voyants (indexée à partir de 0), adresses I2C,
+  bibliothèques `drz` requises et points ouverts de la revue ERC/DRC
+  (alias d'empreintes `drz-lib` manquant sous KiCad 10, DIP SW1 sans
+  pull-down, AREF sur +5 V, DRC 170 violations). Règles `.gitignore` KiCad
+  (backups, caches, `.kicad_prl`, verrous, sorties de fab). Les modèles 3D
+  `drz` passent par la variable KiCad `DRZ_3DMODEL_DIR` au lieu d'un chemin
+  absolu Windows. Carte pas encore fabriquée.
 - **`alsa-lib` + `alsa-utils` dans l'image Buildroot** (A1 de
   `docs/plan-pi.md`, `docs/audio-pi.md` §4.1) : `BR2_PACKAGE_ALSA_LIB`,
   `ALSA_UTILS` (+ `aplay`, `amixer`, `speaker-test`) dans

@@ -9,3 +9,22 @@ gfx/Sprite-*
 .vscode/browse.vc.db
 .clangd/
 
+
+# KiCad (hardware/): regenerated files, caches, locks, fab outputs
+hardware/**/*-backups/
+hardware/**/fp-info-cache
+hardware/**/*.kicad_prl
+hardware/**/~*.lck
+hardware/**/*.lck
+hardware/**/*.bak
+hardware/**/*.bck
+hardware/**/*-cache.lib
+hardware/**/*-rescue.lib
+hardware/**/_autosave-*
+hardware/**/.konnect/
+hardware/**/*.kicad_pcb-bak
+hardware/**/*.kicad_sch-bak
+hardware/**/*.kicad_pro-bak
+hardware/**/*.dsn
+hardware/**/*.ses
+hardware/**/gerbers/
